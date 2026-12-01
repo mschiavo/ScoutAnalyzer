@@ -155,6 +155,8 @@ CREATE TABLE IF NOT EXISTS events (
     end_subzone CHAR(1),
     extended_code TEXT,
     video_frame INTEGER,
+    video_file_number INTEGER,
+    scout_entry_time TEXT,
     home_setter_pos INTEGER,
     away_setter_pos INTEGER,
     home_pos1 INTEGER, home_pos2 INTEGER, home_pos3 INTEGER,
@@ -222,6 +224,8 @@ def setup_and_seed_postgres():
             cur.execute("""
                 ALTER TABLE events ADD COLUMN IF NOT EXISTS is_valid BOOLEAN DEFAULT TRUE;
                 ALTER TABLE events ADD COLUMN IF NOT EXISTS error_note TEXT;
+                ALTER TABLE events ADD COLUMN IF NOT EXISTS video_file_number INTEGER;
+                ALTER TABLE events ADD COLUMN IF NOT EXISTS scout_entry_time TEXT;
                 ALTER TABLE rotations ADD COLUMN IF NOT EXISTS home_libero_pos INTEGER;
                 ALTER TABLE rotations ADD COLUMN IF NOT EXISTS away_libero_pos INTEGER;
                 ALTER TABLE validation_logs ADD COLUMN IF NOT EXISTS file_name TEXT;

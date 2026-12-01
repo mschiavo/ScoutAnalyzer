@@ -639,6 +639,7 @@ function renderEventsTable() {
       <td>${ev.skill || "-"}</td>
       <td>${evalBadge}</td>
       <td>${codeDisplay}</td>
+      <td><small>${formatVideoTime(ev.video_frame)}</small></td>
       <td>${zoneInfo}</td>
       <td><small>${rotInfo}</small></td>
       <td>${noteHtml}</td>
@@ -1762,6 +1763,20 @@ async function clearAllMatches() {
   } catch (err) {
     alert("Errore svuotamento partite: " + err.message);
   }
+}
+
+function formatVideoTime(secondsValue) {
+  if (secondsValue === null || secondsValue === undefined || secondsValue === "") return "-";
+  const totalSeconds = Number(secondsValue);
+  if (!Number.isFinite(totalSeconds) || totalSeconds < 0) return "-";
+  const wholeSeconds = Math.floor(totalSeconds);
+  const hours = Math.floor(wholeSeconds / 3600);
+  const minutes = Math.floor((wholeSeconds % 3600) / 60);
+  const seconds = wholeSeconds % 60;
+  const twoDigits = value => String(value).padStart(2, "0");
+  return hours > 0
+    ? `${twoDigits(hours)}:${twoDigits(minutes)}:${twoDigits(seconds)}`
+    : `${twoDigits(minutes)}:${twoDigits(seconds)}`;
 }
 
 function escapeHtml(str) {

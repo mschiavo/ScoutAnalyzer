@@ -291,6 +291,7 @@ def get_match_events(
             e.id, e.set_id, ms.set_number, e.event_index, e.team_code, e.shirt_number,
             e.skill, e.skill_type, e.evaluation, e.combo_code, e.target_attacker,
             e.start_zone, e.end_zone, e.end_subzone, e.extended_code, e.video_frame,
+            e.video_file_number, e.scout_entry_time,
             e.home_setter_pos, e.away_setter_pos,
             e.home_pos1, e.home_pos2, e.home_pos3, e.home_pos4, e.home_pos5, e.home_pos6,
             e.away_pos1, e.away_pos2, e.away_pos3, e.away_pos4, e.away_pos5, e.away_pos6,

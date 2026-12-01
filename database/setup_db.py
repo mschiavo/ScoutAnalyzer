@@ -180,7 +180,9 @@ CREATE TABLE IF NOT EXISTS events (
     end_zone INTEGER,
     end_subzone CHAR(1),
     extended_code TEXT,
-    video_frame INTEGER,              -- Frame o timestamp video sincronizzato
+    video_frame INTEGER,              -- Secondi nel video, mantenuto col nome storico
+    video_file_number INTEGER,        -- Identificativo del file video associato
+    scout_entry_time TEXT,            -- Orario registrato dal software scout all'inserimento del codice
     home_setter_pos INTEGER,
     away_setter_pos INTEGER,
     home_pos1 INTEGER, home_pos2 INTEGER, home_pos3 INTEGER,
@@ -270,6 +272,8 @@ def create_database(db_path: Optional[str] = None):
     cursor.execute("PRAGMA table_info(events)")
     existing_cols = {r[1] for r in cursor.fetchall()}
     new_cols = [
+        ("video_file_number", "INTEGER"),
+        ("scout_entry_time", "TEXT"),
         ("home_setter_pos", "INTEGER"),
         ("away_setter_pos", "INTEGER"),
         ("home_pos1", "INTEGER"), ("home_pos2", "INTEGER"), ("home_pos3", "INTEGER"),

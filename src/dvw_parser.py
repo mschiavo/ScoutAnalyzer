@@ -185,10 +185,13 @@ class DVWParser:
         code = parts[0].strip() if parts else ""
 
         # Colonne posizionali registrate da Data Volley
+        # parts[7] è l'orario dello scout, parts[12] il tempo video in secondi.
         col_set = int(parts[8]) if len(parts) > 8 and parts[8].isdigit() else current_set
         home_setter_pos = int(parts[9]) if len(parts) > 9 and parts[9].isdigit() else None
         away_setter_pos = int(parts[10]) if len(parts) > 10 and parts[10].isdigit() else None
+        video_file_number = int(parts[11]) if len(parts) > 11 and parts[11].isdigit() else None
         video_frame = int(parts[12]) if len(parts) > 12 and parts[12].isdigit() else None
+        scout_entry_time = parts[7].strip() if len(parts) > 7 and parts[7].strip() else None
 
         home_lineup = None
         away_lineup = None
@@ -241,6 +244,8 @@ class DVWParser:
                 "home_lineup": home_lineup,
                 "away_lineup": away_lineup,
                 "video_frame": video_frame,
+                "video_file_number": video_file_number,
+                "scout_entry_time": scout_entry_time,
                 "lineup": lineup_info
             }
 
@@ -260,6 +265,8 @@ class DVWParser:
                 "home_lineup": home_lineup,
                 "away_lineup": away_lineup,
                 "video_frame": video_frame,
+                "video_file_number": video_file_number,
+                "scout_entry_time": scout_entry_time,
                 "lineup": lineup_info
             }
 
@@ -280,6 +287,8 @@ class DVWParser:
                 "home_lineup": home_lineup,
                 "away_lineup": away_lineup,
                 "video_frame": video_frame,
+                "video_file_number": video_file_number,
+                "scout_entry_time": scout_entry_time,
                 "lineup": lineup_info
             }
 
@@ -322,6 +331,8 @@ class DVWParser:
                 "home_lineup": home_lineup,
                 "away_lineup": away_lineup,
                 "video_frame": video_frame,
+                "video_file_number": video_file_number,
+                "scout_entry_time": scout_entry_time,
                 "lineup": lineup_info
             }
 
@@ -395,6 +406,8 @@ class DVWParser:
                 "home_lineup": home_lineup,
                 "away_lineup": away_lineup,
                 "video_frame": video_frame,
+                "video_file_number": video_file_number,
+                "scout_entry_time": scout_entry_time,
                 "lineup": lineup_info
             }
         else:
