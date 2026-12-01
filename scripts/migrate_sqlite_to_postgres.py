@@ -193,6 +193,18 @@ CREATE TABLE IF NOT EXISTS user_teams (
     PRIMARY KEY (user_id, team_id)
 );
 
+CREATE TABLE IF NOT EXISTS user_groups (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    group_id INTEGER NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+    PRIMARY KEY (user_id, group_id)
+);
+
+CREATE TABLE IF NOT EXISTS user_championships (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    championship_id INTEGER NOT NULL REFERENCES championships(id) ON DELETE CASCADE,
+    PRIMARY KEY (user_id, championship_id)
+);
+
 CREATE TABLE IF NOT EXISTS user_logins (
     id SERIAL PRIMARY KEY,
     user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
@@ -207,6 +219,8 @@ CREATE INDEX IF NOT EXISTS idx_events_match ON events(match_id, set_id);
 CREATE INDEX IF NOT EXISTS idx_rotations_match ON rotations(match_id, set_id);
 CREATE INDEX IF NOT EXISTS idx_logs_match ON validation_logs(match_id, severity);
 CREATE INDEX IF NOT EXISTS idx_user_teams_user ON user_teams(user_id);
+CREATE INDEX IF NOT EXISTS idx_user_groups_user ON user_groups(user_id);
+CREATE INDEX IF NOT EXISTS idx_user_championships_user ON user_championships(user_id);
 CREATE INDEX IF NOT EXISTS idx_user_logins_user ON user_logins(user_id, logged_at);
 """
 

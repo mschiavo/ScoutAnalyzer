@@ -12,7 +12,8 @@ from src.dvw_parser import DVWParser
 from src.ingestion_manager import DuplicateMatch, IngestionManager, UnknownRoster, scout_section_hash
 from src.state_engine import MatchStateEngine
 from src.roster_manager import RosterManager
-from src.api.auth import User, get_current_user, require_admin, verify_password, create_access_token
+from src.api.auth import (User, get_current_user, require_admin, require_upload_access,
+                          load_user_access_scope, verify_password, create_access_token)
 
 router = APIRouter(prefix="/api", tags=["ScoutAnalyzer API"])
 logger = logging.getLogger(__name__)
@@ -95,9 +96,7 @@ def login(payload: LoginRequest, request: Request):
         VALUES (?, ?, ?, ?, 'SUCCESS')
     """, (user_id, payload.username, ip_addr, user_agent))
 
-    # Carica squadre autorizzate
-    c.execute("SELECT team_id FROM user_teams WHERE user_id = ?", (user_id,))
-    team_ids = [r["team_id"] for r in c.fetchall()]
+    scope = load_user_access_scope(c, user_id)
 
     conn.commit()
     conn.close()
@@ -113,7 +112,7 @@ def login(payload: LoginRequest, request: Request):
             "username": row["username"],
             "role": row["role"],
             "email": row["email"],
-            "team_ids": team_ids
+            **scope
         }
     }
 
@@ -437,7 +436,7 @@ async def audit_upload(
     replace_file_hash: Optional[str] = Form(None),
     create_new: bool = Form(False),
     roster_policy: Literal["ask", "add", "skip"] = Form("ask"),
-    current_user: User = Depends(require_admin)
+    current_user: User = Depends(require_upload_access)
 ):
     import tempfile
     filename = os.path.basename(file.filename or "match.dvw")
@@ -447,6 +446,25 @@ async def audit_upload(
         with open(path, "wb") as stream:
             stream.write(content)
         try:
+            if current_user.role == "SUPER_SCOUT":
+                parsed = DVWParser(path).parse()
+                match_teams = parsed.get("teams", {})
+                team_codes = {match_teams.get(f"{side}_code") for side in ("home", "away")}
+                team_codes.discard(None)
+                conn = get_db_connection()
+                cursor = conn.cursor()
+                if team_codes:
+                    placeholders = ",".join("?" for _ in team_codes)
+                    cursor.execute(f"SELECT id FROM teams WHERE code IN ({placeholders})", list(team_codes))
+                    match_team_ids = {row["id"] for row in cursor.fetchall()}
+                else:
+                    match_team_ids = set()
+                conn.close()
+                if not match_team_ids.intersection(current_user.team_ids):
+                    raise HTTPException(
+                        status_code=403,
+                        detail="Puoi caricare solo gare che coinvolgono almeno una squadra assegnata al tuo profilo."
+                    )
             return _audit_dvw(content, filename, path, campionato, categoria, girone, giornata, replace_match_id,
                               roster_policy, create_new, replace_file_hash)
         except HTTPException:

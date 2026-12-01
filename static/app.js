@@ -9,8 +9,11 @@ let state = {
   logs: [],
   selectedSet: "all",
   errorsOnly: false,
-  activeEventIndex: 0,
-  teamsList: []
+  activeEventIndex: null,
+  teamsList: [],
+  currentRosterTeam: null,
+  rosterRoles: [],
+  editingRosterPlayer: null
 };
 
 // DOM Elements - Login Gate
@@ -44,6 +47,7 @@ const courtHomeTitle = document.getElementById("court-home-title");
 const courtAwayTitle = document.getElementById("court-away-title");
 const filterErrorsOnly = document.getElementById("filter-errors-only");
 const setTabs = document.querySelectorAll("#set-tabs .tab");
+const eventRowFilterIds = ["filter-event-team", "filter-event-player", "filter-event-skill", "filter-home-rotation", "filter-away-rotation"];
 
 // Modals - Audit
 const auditModal = document.getElementById("audit-modal");
@@ -227,16 +231,29 @@ function updateUserInterfaceForRole() {
   if (!state.currentUser) return;
 
   const role = state.currentUser.role;
-  userDisplay.textContent = `${state.currentUser.username} (${role})`;
+  const roleLabel = role === "SUPER_SCOUT" ? "SUPER SCOUT" : role;
+  userDisplay.textContent = `${state.currentUser.username} (${roleLabel})`;
+  const adminDropdown = document.getElementById("admin-dropdown-wrapper");
+  const canUpload = role === "ADMIN" || role === "SUPER_SCOUT";
 
   if (role === "ADMIN") {
     adminNavGroup.style.display = "flex";
+    adminDropdown.style.display = "";
+    btnOpenAuditModal.style.display = "";
     btnQuickDeleteMatch.style.display = state.currentMatchId ? "inline-block" : "none";
+  } else if (role === "SUPER_SCOUT") {
+    adminNavGroup.style.display = "flex";
+    adminDropdown.style.display = "none";
+    btnOpenAuditModal.style.display = "";
+    btnQuickDeleteMatch.style.display = "none";
   } else {
-    // Utente SCOUT: nascondi comandi admin e upload
+    // Utente SCOUT: accesso in consultazione ai dati assegnati.
     adminNavGroup.style.display = "none";
     btnQuickDeleteMatch.style.display = "none";
   }
+  document.getElementById("audit-local-path-controls").style.display = role === "SUPER_SCOUT" ? "none" : "";
+  document.getElementById("audit-preset-links").style.display = role === "SUPER_SCOUT" ? "none" : "";
+  if (!canUpload) btnOpenAuditModal.style.display = "none";
 }
 
 // --- SETUP EVENT LISTENERS ---
@@ -264,18 +281,34 @@ function setupEventListeners() {
     state.errorsOnly = e.target.checked;
     renderEventsTable();
   });
+  eventRowFilterIds.forEach(id => {
+    if (id === "filter-event-team") return;
+    document.getElementById(id).addEventListener("change", renderEventsTable);
+  });
+  document.getElementById("filter-event-team").addEventListener("change", () => {
+    populateEventRowFilterOptions();
+    renderEventsTable();
+  });
+  document.getElementById("btn-reset-event-filters").addEventListener("click", () => {
+    resetEventRowFilters();
+    populateEventRowFilterOptions();
+    renderEventsTable();
+  });
 
   // Modal Audit
   btnOpenAuditModal.addEventListener("click", () => {
     auditModal.classList.add("open");
     auditStatus.innerHTML = "";
     if (auditFileInput) auditFileInput.value = "";
+    if (state.currentUser?.role === "SUPER_SCOUT") auditFilePathInput.value = "";
   });
   btnCloseAuditModal.addEventListener("click", () => auditModal.classList.remove("open"));
   btnCancelAudit.addEventListener("click", () => auditModal.classList.remove("open"));
   btnRunAudit.addEventListener("click", () => {
     if (auditFileInput && auditFileInput.files && auditFileInput.files.length > 0) {
       uploadAndAuditFiles(auditFileInput.files);
+    } else if (state.currentUser?.role === "SUPER_SCOUT") {
+      auditStatus.textContent = "Seleziona uno o più file .dvw dal tuo dispositivo.";
     } else {
       runAuditFile();
     }
@@ -315,6 +348,10 @@ function setupEventListeners() {
   document.getElementById("admin-team-form").addEventListener("submit", saveTeamSettings);
   document.getElementById("admin-team-select").addEventListener("change", fillTeamSettings);
   document.getElementById("btn-rosters-back").addEventListener("click", () => switchView("dashboard"));
+  document.getElementById("btn-roster-detail-back").addEventListener("click", () => switchView("admin-rosters"));
+  document.getElementById("btn-close-roster-player-edit").addEventListener("click", closeRosterPlayerEdit);
+  document.getElementById("btn-cancel-roster-player-edit").addEventListener("click", closeRosterPlayerEdit);
+  document.getElementById("roster-player-edit-form").addEventListener("submit", saveRosterPlayer);
   btnSyncRosters.addEventListener("click", () => syncRosters(null, true));
   document.getElementById("btn-import-local-rosters").addEventListener("click", () => syncRosters());
 
@@ -322,6 +359,7 @@ function setupEventListeners() {
   btnOpenUsersModal.addEventListener("click", openAdminUsersModal);
   btnCloseUsersModal.addEventListener("click", () => adminUsersModal.classList.remove("open"));
   createUserForm.addEventListener("submit", handleSaveUser);
+  newRole.addEventListener("change", updateUserScopeControls);
 
   btnOpenRulesModal.addEventListener("click", openAdminRulesModal);
   btnCloseRulesModal.addEventListener("click", () => adminRulesModal.classList.remove("open"));
@@ -427,7 +465,8 @@ function resetMatchDisplay() {
   awayTeamName.textContent = "--";
   awayTeamCode.textContent = "---";
   setsDisplay.innerHTML = '<span class="no-match-msg">Nessuna partita disponibile</span>';
-  eventsTbody.innerHTML = '<tr><td colspan="10" class="empty-state">Nessuna partita disponibile.</td></tr>';
+  updateSetTabAvailability([]);
+  eventsTbody.innerHTML = '<tr><td colspan="11" class="empty-state">Nessuna partita disponibile.</td></tr>';
   if (btnQuickDeleteMatch) btnQuickDeleteMatch.style.display = "none";
 }
 
@@ -455,6 +494,9 @@ async function selectMatch(matchId) {
     state.currentMatchDetail = await detailRes.json();
     state.events = await eventsRes.json();
     state.logs = await logsRes.json();
+    resetEventRowFilters();
+    populateEventRowFilterOptions();
+    state.activeEventIndex = state.events.length ? state.events[0].event_index : null;
 
     if (filterErrorsOnly) {
       state.errorsOnly = filterErrorsOnly.checked;
@@ -464,7 +506,7 @@ async function selectMatch(matchId) {
     renderEventsTable();
 
     if (state.events.length > 0) {
-      showEventOnCourt(state.events[0], 0);
+      showEventOnCourt(state.events[0]);
     }
   } catch (err) {
     console.error("Errore recupero dettagli match:", err);
@@ -480,15 +522,20 @@ function updateMatchSummary() {
   homeTeamCode.textContent = m.home_code || "*";
   awayTeamName.textContent = m.away_name || "Ospite";
   awayTeamCode.textContent = m.away_code || "a";
+  const playedSets = (md.sets || []).filter(set => set.home_score !== null && set.away_score !== null);
+  updateSetTabAvailability(playedSets);
 
   courtHomeTitle.textContent = `${m.home_name || "CASA"} (*)`;
   courtAwayTitle.textContent = `${m.away_name || "OSPITE"} (a)`;
 
   setsDisplay.innerHTML = "";
-  if (md.sets && md.sets.length > 0) {
-    md.sets.forEach(s => {
-      const pill = document.createElement("div");
+  if (playedSets.length > 0) {
+    playedSets.forEach(s => {
+      const pill = document.createElement("button");
+      pill.type = "button";
       pill.className = "set-score-pill";
+      pill.setAttribute("aria-label", `Mostra il set ${s.set_number} e seleziona la prima battuta`);
+      pill.title = `Apri Set ${s.set_number} dalla prima battuta`;
       if (s.winning_team === "*") pill.classList.add("home-won");
       else if (s.winning_team === "a") pill.classList.add("away-won");
 
@@ -496,6 +543,7 @@ function updateMatchSummary() {
         <span class="set-label">SET ${s.set_number}</span>
         <span class="set-points">${s.home_score || 0}:${s.away_score || 0}</span>
       `;
+      pill.addEventListener("click", () => selectSetFromSummary(s.set_number));
       setsDisplay.appendChild(pill);
     });
   }
@@ -512,6 +560,90 @@ function updateMatchSummary() {
   kpiRotations.textContent = `Formazioni: ${distinctRotations.size}`;
 }
 
+function updateSetTabAvailability(sets) {
+  const playedSets = new Set(sets.map(set => Number(set.set_number)));
+  setTabs.forEach(tab => {
+    const isAll = tab.dataset.set === "all";
+    tab.hidden = !isAll && !playedSets.has(Number(tab.dataset.set));
+  });
+  if (state.selectedSet !== "all" && !playedSets.has(Number(state.selectedSet))) {
+    state.selectedSet = "all";
+  }
+  setTabs.forEach(tab => tab.classList.toggle("active", tab.dataset.set === state.selectedSet));
+}
+
+function selectSetFromSummary(setNumber) {
+  state.selectedSet = String(setNumber);
+  state.errorsOnly = false;
+  filterErrorsOnly.checked = false;
+  setTabs.forEach(tab => tab.classList.toggle("active", tab.dataset.set === state.selectedSet));
+
+  const setEvents = state.events
+    .filter(event => Number(event.set_number) === Number(setNumber))
+    .sort((a, b) => Number(a.event_index) - Number(b.event_index));
+  const firstServe = setEvents.find(event => event.skill === "S") || setEvents[0];
+  state.activeEventIndex = firstServe ? firstServe.event_index : null;
+  renderEventsTable();
+  if (firstServe) {
+    showEventOnCourt(firstServe);
+    const activeRow = Array.from(eventsTbody.querySelectorAll("tr[data-event-index]"))
+      .find(row => Number(row.dataset.eventIndex) === Number(firstServe.event_index));
+    activeRow?.scrollIntoView({ block: "nearest" });
+  }
+}
+
+function resetEventRowFilters() {
+  eventRowFilterIds.forEach(id => {
+    const select = document.getElementById(id);
+    if (select) select.value = "all";
+  });
+}
+
+function populateEventRowFilterOptions() {
+  const playerSelect = document.getElementById("filter-event-player");
+  const skillSelect = document.getElementById("filter-event-skill");
+  const selectedPlayer = playerSelect.value;
+  const selectedSkill = skillSelect.value;
+  const selectedTeam = document.getElementById("filter-event-team").value;
+  const players = new Map();
+  const detail = state.currentMatchDetail || {};
+  const rosters = [["*", detail.players_home || []], ["a", detail.players_visiting || []]];
+
+  rosters.forEach(([teamCode, roster]) => {
+    if (selectedTeam !== "all" && selectedTeam !== teamCode) return;
+    roster.forEach(player => {
+    if (player.shirt_number === null || player.shirt_number === undefined) return;
+    const shirt = String(player.shirt_number);
+    const name = `${player.last_name || ""} ${player.first_name || ""}`.trim();
+    players.set(`${teamCode}:${shirt}`, { teamCode, shirt, name });
+    });
+  });
+  state.events.forEach(event => {
+    if (!event.team_code || event.shirt_number === null || event.shirt_number === undefined) return;
+    const teamCode = event.team_code;
+    if (selectedTeam !== "all" && selectedTeam !== teamCode) return;
+    const shirt = String(event.shirt_number);
+    const key = `${teamCode}:${shirt}`;
+    if (!players.has(key)) players.set(key, { teamCode, shirt, name: "" });
+  });
+
+  playerSelect.replaceChildren(new Option("Tutte", "all"));
+  [...players.values()]
+    .sort((a, b) => a.teamCode.localeCompare(b.teamCode) || Number(a.shirt) - Number(b.shirt))
+    .forEach(player => {
+      const side = player.teamCode === "*" ? "Casa" : "Ospite";
+      const label = `${side} #${player.shirt}${player.name ? ` · ${player.name}` : ""}`;
+      playerSelect.add(new Option(label, `${player.teamCode}:${player.shirt}`));
+    });
+  if ([...playerSelect.options].some(option => option.value === selectedPlayer)) playerSelect.value = selectedPlayer;
+
+  const skillNames = { S: "Battuta", R: "Ricezione", A: "Attacco", B: "Muro", D: "Difesa", F: "Freeball", E: "Alzata" };
+  const skills = [...new Set(state.events.map(event => event.skill).filter(Boolean))].sort();
+  skillSelect.replaceChildren(new Option("Tutti", "all"));
+  skills.forEach(skill => skillSelect.add(new Option(`${skillNames[skill] || skill} (${skill})`, skill)));
+  if ([...skillSelect.options].some(option => option.value === selectedSkill)) skillSelect.value = selectedSkill;
+}
+
 function renderEventsTable() {
   eventsTbody.innerHTML = "";
 
@@ -523,6 +655,16 @@ function renderEventsTable() {
     if (state.errorsOnly && !isError) {
       return false;
     }
+    const teamFilter = document.getElementById("filter-event-team").value;
+    const playerFilter = document.getElementById("filter-event-player").value;
+    const skillFilter = document.getElementById("filter-event-skill").value;
+    const homeRotationFilter = document.getElementById("filter-home-rotation").value;
+    const awayRotationFilter = document.getElementById("filter-away-rotation").value;
+    if (teamFilter !== "all" && ev.team_code !== teamFilter) return false;
+    if (playerFilter !== "all" && `${ev.team_code}:${ev.shirt_number}` !== playerFilter) return false;
+    if (skillFilter !== "all" && ev.skill !== skillFilter) return false;
+    if (homeRotationFilter !== "all" && String(ev.home_setter_pos ?? "") !== homeRotationFilter) return false;
+    if (awayRotationFilter !== "all" && String(ev.away_setter_pos ?? "") !== awayRotationFilter) return false;
     return true;
   });
 
@@ -544,7 +686,7 @@ function renderEventsTable() {
     const emptyMsg = state.errorsOnly
       ? "Nessuna anomalia riscontrata per i filtri selezionati."
       : "Nessun evento corrisponde ai filtri selezionati.";
-    eventsTbody.innerHTML = `<tr><td colspan="10" class="empty-state">${emptyMsg}</td></tr>`;
+    eventsTbody.innerHTML = `<tr><td colspan="11" class="empty-state">${emptyMsg}</td></tr>`;
     return;
   }
 
@@ -560,6 +702,7 @@ function renderEventsTable() {
       <td>${isNote ? "Nota" : '<span class="badge-danger">ALERT</span>'}</td>
       <td>${escapeHtml(g.raw_code || "-")}</td>
       <td colspan="5"><strong>${escapeHtml(g.error_summary || "Anomalia rilevata")}</strong></td>
+      <td>-</td>
       <td>-</td>
       <td>-</td>
       <td><span class="error-tag">${escapeHtml(g.parsed_status || "WARNING")}</span></td>
@@ -584,13 +727,14 @@ function renderEventsTable() {
     eventsTbody.appendChild(gTr);
   });
 
-  filteredEvents.forEach((ev, idx) => {
+  filteredEvents.forEach(ev => {
     const tr = document.createElement("tr");
     const isError = ev.is_valid === 0 || ev.is_valid === false || Boolean(ev.error_note);
     if (isError) {
       tr.classList.add("has-error");
     }
-    if (idx === state.activeEventIndex) {
+    tr.dataset.eventIndex = ev.event_index;
+    if (state.activeEventIndex !== null && Number(ev.event_index) === Number(state.activeEventIndex)) {
       tr.classList.add("active-row");
     }
 
@@ -617,13 +761,17 @@ function renderEventsTable() {
 
     let codeDisplay = `<code>${escapeHtml(ev.extended_code)}</code>`;
     const rawCode = ev.extended_code || "";
-    if (rawCode.length >= 3 && (rawCode.startsWith("*c") || rawCode.startsWith("ac")) && rawCode.includes(":")) {
-      const subParts = rawCode.substring(2).split(":");
-      codeDisplay = `<span class="badge-subst">🔄 Cambio: #${subParts[0]} ➔ #${subParts[1]}</span>`;
+    const scoreMatch = rawCode.match(/^[*a]p(\d{1,2}):(\d{1,2})$/);
+    const playerChangeMatch = rawCode.match(/^[*a]c(\d{1,2})[.:](\d{1,2})$/i);
+    const rotationMatch = rawCode.match(/^[*a]z(\d+)$/i);
+    if (scoreMatch) {
+      codeDisplay = `<span class="badge-score-code">🏐 Punteggio ${Number(scoreMatch[1])}–${Number(scoreMatch[2])}</span>`;
+    } else if (playerChangeMatch) {
+      codeDisplay = `<span class="badge-subst">🔄 Cambio: #${Number(playerChangeMatch[1])} ➔ #${Number(playerChangeMatch[2])}</span>`;
     } else if (rawCode.length >= 3 && (rawCode.startsWith("*P") || rawCode.startsWith("aP")) && !rawCode.includes(">")) {
       codeDisplay = `<span class="badge-setter-code">🎯 Palleggio: #${rawCode.substring(2)}</span>`;
-    } else if (rawCode.length >= 3 && (rawCode.startsWith("*z") || rawCode.startsWith("az")) && !rawCode.includes(">")) {
-      codeDisplay = `<span class="badge-rot-code">⚡ Rotazione: P${rawCode.substring(2)}</span>`;
+    } else if (rotationMatch) {
+      codeDisplay = `<span class="badge-rot-code">⚡ Cambio rotazione: P${Number(rotationMatch[1])}</span>`;
     }
 
     let noteHtml = '<span style="color:#64748b;">OK</span>';
@@ -647,8 +795,8 @@ function renderEventsTable() {
     tr.addEventListener("click", () => {
       document.querySelectorAll(".events-table tbody tr").forEach(r => r.classList.remove("active-row"));
       tr.classList.add("active-row");
-      state.activeEventIndex = idx;
-      showEventOnCourt(ev, idx);
+      state.activeEventIndex = ev.event_index;
+      showEventOnCourt(ev);
     });
 
     eventsTbody.appendChild(tr);
@@ -1082,8 +1230,8 @@ async function importA3FTeamCatalog(event) {
     const data = await res.json();
     await refreshTeamOptions();
     status.textContent = !data.added && !data.linked && !data.conflicts.length
-      ? "Catalogo A3F già importato. I codici squadra DVW provvisori saranno aggiornati al primo scout riconosciuto per nome."
-      : [`Squadre aggiunte: ${data.added}. Codici roster completati: ${data.linked}. I codici DVW provvisori saranno aggiornati al primo scout riconosciuto per nome.`, ...data.conflicts].join(" ");
+      ? "Catalogo A3F già importato con i codici squadra ufficiali."
+      : [`Squadre aggiunte: ${data.added}. Codici roster completati: ${data.linked}.`, ...data.conflicts].join(" ");
   } catch (error) {
     status.textContent = error.message;
   } finally {
@@ -1140,8 +1288,12 @@ async function renderAdminRosters() {
         row.insertCell().textContent = value;
       }
       const actions = row.insertCell();
-      actions.innerHTML = '<button type="button" class="btn btn-secondary btn-sm" aria-expanded="false">Dettaglio</button>';
-      actions.firstElementChild.addEventListener("click", event => toggleRosterDetail(row, team.id, event.currentTarget));
+      const detail = document.createElement("button");
+      detail.type = "button";
+      detail.className = "btn btn-primary btn-sm";
+      detail.textContent = "Apri roster";
+      detail.addEventListener("click", () => openRosterDetail(team));
+      actions.append(detail);
       if (team.roster_code) {
         for (const [label, download] of [["Importa .sq", false], ["Riscarica e sincronizza", true]]) {
           const button = document.createElement("button");
@@ -1175,35 +1327,105 @@ async function disableRoster(team) {
   }
 }
 
-async function toggleRosterDetail(row, teamId, button) {
-  if (button.getAttribute("aria-expanded") === "true") {
-    row.nextElementSibling.remove();
-    button.setAttribute("aria-expanded", "false");
-    return;
-  }
-  const detail = document.createElement("tr");
-  row.after(detail);
-  const cell = detail.insertCell();
-  cell.colSpan = row.cells.length;
-  cell.textContent = "Caricamento atlete…";
-  button.setAttribute("aria-expanded", "true");
+async function openRosterDetail(team) {
+  state.currentRosterTeam = team;
+  document.getElementById("roster-detail-title").textContent = team.name;
+  document.getElementById("roster-detail-subtitle").textContent = `Codice squadra ${team.code} · Roster ${team.roster_code || "non configurato"}`;
+  switchView("admin-roster-detail");
+  await renderRosterDetail();
+}
+
+async function renderRosterDetail() {
+  const tbody = document.getElementById("roster-detail-tbody");
+  const status = document.getElementById("roster-detail-status");
+  const team = state.currentRosterTeam;
+  if (!team) return;
+  tbody.innerHTML = '<tr><td colspan="9" class="empty-state">Caricamento atlete…</td></tr>';
+  status.textContent = "";
   try {
-    const res = await authFetch(`/api/admin/rosters/${teamId}`);
-    if (!res.ok) throw new Error("Impossibile caricare il dettaglio del roster.");
-    const players = await res.json();
+    const [playersRes, rolesRes] = await Promise.all([
+      authFetch(`/api/admin/rosters/${team.id}`),
+      authFetch("/api/admin/roster-roles")
+    ]);
+    if (!playersRes.ok) throw new Error("Impossibile caricare il dettaglio del roster.");
+    if (!rolesRes.ok) throw new Error("Impossibile caricare i ruoli.");
+    const players = await playersRes.json();
+    state.rosterRoles = await rolesRes.json();
+    tbody.replaceChildren();
     if (!players.length) {
-      cell.textContent = "Nessuna atleta registrata per questa squadra.";
+      tbody.innerHTML = '<tr><td colspan="9" class="empty-state">Nessuna atleta registrata per questa squadra.</td></tr>';
       return;
     }
-    cell.innerHTML = `<table class="simple-table">
-      <thead><tr><th>Maglia</th><th>Atleta</th><th>Ruolo</th><th>Dal</th><th>Al</th></tr></thead>
-      <tbody>${players.map(player => `<tr>${[
-        player.shirt_number, `${player.last_name} ${player.first_name}`, player.role,
-        player.valid_from, player.valid_to || "Attiva"
-      ].map(value => `<td>${escapeHtml(String(value ?? "—"))}</td>`).join("")}</tr>`).join("")}</tbody>
-    </table>`;
+    for (const player of players) {
+      const row = tbody.insertRow();
+      const values = [player.code, player.last_name, player.first_name, player.shirt_number,
+        player.role, player.birth_year, player.valid_from, player.valid_to || "Attiva"];
+      values.forEach(value => { row.insertCell().textContent = value ?? "—"; });
+      const actionCell = row.insertCell();
+      const edit = document.createElement("button");
+      edit.type = "button";
+      edit.className = "btn btn-secondary btn-sm";
+      edit.textContent = "Modifica";
+      edit.addEventListener("click", () => openRosterPlayerEdit(player));
+      actionCell.append(edit);
+    }
   } catch (err) {
-    cell.textContent = err.message;
+    tbody.innerHTML = `<tr><td colspan="9" class="empty-state">${escapeHtml(err.message)}</td></tr>`;
+  }
+}
+
+function openRosterPlayerEdit(player) {
+  state.editingRosterPlayer = player;
+  document.getElementById("roster-edit-team-player-id").value = player.team_player_id;
+  document.getElementById("roster-edit-code").value = player.code || "";
+  document.getElementById("roster-edit-shirt").value = player.shirt_number ?? "";
+  document.getElementById("roster-edit-last-name").value = player.last_name || "";
+  document.getElementById("roster-edit-first-name").value = player.first_name || "";
+  document.getElementById("roster-edit-birth-year").value = player.birth_year ?? "";
+  document.getElementById("roster-edit-valid-from").value = player.valid_from || "";
+  document.getElementById("roster-edit-valid-to").value = player.valid_to || "";
+  const roleSelect = document.getElementById("roster-edit-role");
+  roleSelect.replaceChildren(new Option("Nessun ruolo", ""));
+  state.rosterRoles.forEach(role => roleSelect.add(new Option(role.name, role.id)));
+  roleSelect.value = player.role_id ?? "";
+  document.getElementById("roster-player-edit-status").textContent = "";
+  document.getElementById("roster-player-edit-modal").classList.add("open");
+}
+
+function closeRosterPlayerEdit() {
+  document.getElementById("roster-player-edit-modal").classList.remove("open");
+  state.editingRosterPlayer = null;
+}
+
+async function saveRosterPlayer(event) {
+  event.preventDefault();
+  const team = state.currentRosterTeam;
+  const player = state.editingRosterPlayer;
+  if (!team || !player) return;
+  const field = id => document.getElementById(id).value.trim();
+  const numeric = value => value === "" ? null : Number(value);
+  const payload = {
+    code: field("roster-edit-code"),
+    first_name: field("roster-edit-first-name"),
+    last_name: field("roster-edit-last-name"),
+    birth_year: numeric(field("roster-edit-birth-year")),
+    role_id: numeric(field("roster-edit-role")),
+    shirt_number: numeric(field("roster-edit-shirt")),
+    valid_from: field("roster-edit-valid-from") || null,
+    valid_to: field("roster-edit-valid-to") || null
+  };
+  const status = document.getElementById("roster-player-edit-status");
+  status.textContent = "Salvataggio…";
+  try {
+    const res = await authFetch(`/api/admin/rosters/${team.id}/players/${player.team_player_id}`, {
+      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload)
+    });
+    if (!res.ok) throw new Error(await parseErrorResponse(res, "Impossibile aggiornare l'atleta."));
+    closeRosterPlayerEdit();
+    await renderRosterDetail();
+    document.getElementById("roster-detail-status").textContent = "Dati atleta aggiornati.";
+  } catch (err) {
+    status.textContent = err.message;
   }
 }
 
@@ -1212,7 +1434,7 @@ async function openAdminUsersModal() {
   adminUsersModal.classList.add("open");
   userFormStatus.innerHTML = "";
   resetUserForm();
-  await Promise.all([loadAdminTeams(), loadAdminUsers()]);
+  await Promise.all([loadAdminTeams(), loadAdminScopeOptions(), loadAdminUsers()]);
 }
 
 async function loadAdminTeams() {
@@ -1238,6 +1460,50 @@ async function loadAdminTeams() {
   }
 }
 
+async function loadAdminScopeOptions() {
+  try {
+    const res = await authFetch("/api/admin/user-scope-options");
+    if (!res.ok) throw new Error("Impossibile caricare gironi e categorie.");
+    const data = await res.json();
+    const groupList = document.getElementById("user-groups-checkbox-list");
+    const championshipList = document.getElementById("user-championship-checkbox-list");
+    groupList.replaceChildren();
+    championshipList.replaceChildren();
+    data.groups.forEach(group => {
+      const label = document.createElement("label");
+      label.className = "team-checkbox-item";
+      label.innerHTML = `<input type="checkbox" value="${group.id}" class="group-chk" />
+        <span class="team-code-badge">${escapeHtml(group.championship_code)} · ${escapeHtml(group.code)}</span>
+        <span class="team-name-text">${escapeHtml(group.name || `Girone ${group.code}`)}</span>`;
+      groupList.appendChild(label);
+    });
+    data.championships.forEach(championship => {
+      const label = document.createElement("label");
+      label.className = "team-checkbox-item";
+      label.innerHTML = `<input type="checkbox" value="${championship.id}" class="championship-chk" />
+        <span class="team-code-badge">${escapeHtml(championship.code)}</span>
+        <span class="team-name-text">${escapeHtml(championship.name)}</span>`;
+      championshipList.appendChild(label);
+    });
+    updateUserScopeControls();
+  } catch (err) {
+    console.error("Errore caricamento ambiti utente:", err);
+  }
+}
+
+function updateUserScopeControls() {
+  const admin = newRole.value === "ADMIN";
+  document.querySelectorAll("#teams-checkbox-list input, #user-groups-checkbox-list input, #user-championship-checkbox-list input")
+    .forEach(input => { input.disabled = admin; });
+  document.getElementById("user-scope-hint").textContent = admin
+    ? "ADMIN ha accesso a tutte le squadre e alle funzioni di gestione."
+    : "Seleziona squadre, gironi o categorie. Un girone comprende le sue squadre; una categoria comprende tutti i gironi e le squadre presenti.";
+}
+
+function selectedScopeIds(selector) {
+  return Array.from(document.querySelectorAll(`${selector}:checked`)).map(input => Number(input.value));
+}
+
 async function loadAdminUsers() {
   try {
     const res = await authFetch("/api/admin/users");
@@ -1246,12 +1512,17 @@ async function loadAdminUsers() {
     usersTbody.innerHTML = "";
     users.forEach(u => {
       const tr = document.createElement("tr");
+      const scopeBadges = [
+        ...(u.teams || []).map(t => t.code),
+        ...(u.groups || []).map(g => `Girone ${g.championship_code} ${g.code}`),
+        ...(u.championships || []).map(c => `Categoria ${c.code}`)
+      ];
       const teamBadges = u.role === "ADMIN" ? "Tutte" :
-        (u.teams || []).map(t => `<small style="background:#26334d; padding:2px 4px; border-radius:3px;">${escapeHtml(t.code)}</small>`).join(" ") || "<em>Nessuna</em>";
+        scopeBadges.map(label => `<small style="background:#26334d; padding:2px 4px; border-radius:3px;">${escapeHtml(label)}</small>`).join(" ") || "<em>Nessuna</em>";
       tr.innerHTML = `
-        <td><strong>${u.username}</strong></td>
-        <td><span class="team-chip ${u.role === 'ADMIN' ? 'home' : 'away'}">${u.role}</span></td>
-        <td>${u.email || "-"}</td>
+        <td><strong>${escapeHtml(u.username)}</strong></td>
+        <td><span class="team-chip ${u.role === 'ADMIN' ? 'home' : 'away'}">${escapeHtml(u.role === "SUPER_SCOUT" ? "SUPER SCOUT" : u.role)}</span></td>
+        <td>${escapeHtml(u.email || "-")}</td>
         <td>${teamBadges}</td>
         <td>
           <button class="btn btn-secondary" style="padding:2px 8px; font-size:0.75rem;" onclick="editUser(${u.id})">✏️</button>
@@ -1276,6 +1547,8 @@ function resetUserForm() {
   newEmail.value = "";
   newRole.value = "SCOUT";
   document.querySelectorAll(".team-chk").forEach(chk => chk.checked = false);
+  document.querySelectorAll(".group-chk, .championship-chk").forEach(chk => chk.checked = false);
+  updateUserScopeControls();
 }
 
 window.editUser = function(userId) {
@@ -1297,6 +1570,11 @@ window.editUser = function(userId) {
     document.querySelectorAll(".team-chk").forEach(chk => {
       chk.checked = userTeamIds.has(parseInt(chk.value));
     });
+    const userGroupIds = new Set(u.group_ids || []);
+    document.querySelectorAll(".group-chk").forEach(chk => { chk.checked = userGroupIds.has(Number(chk.value)); });
+    const userChampionshipIds = new Set(u.championship_ids || []);
+    document.querySelectorAll(".championship-chk").forEach(chk => { chk.checked = userChampionshipIds.has(Number(chk.value)); });
+    updateUserScopeControls();
   });
 };
 
@@ -1318,6 +1596,8 @@ async function handleSaveUser(e) {
 
   const uid = editUserId.value;
   const selectedTeams = Array.from(document.querySelectorAll(".team-chk:checked")).map(c => parseInt(c.value));
+  const selectedGroups = selectedScopeIds(".group-chk");
+  const selectedChampionships = selectedScopeIds(".championship-chk");
 
   try {
     if (uid) {
@@ -1325,7 +1605,9 @@ async function handleSaveUser(e) {
       const payload = {
         email: newEmail.value || null,
         role: newRole.value,
-        team_ids: selectedTeams
+        team_ids: selectedTeams,
+        group_ids: selectedGroups,
+        championship_ids: selectedChampionships
       };
       if (newPassword.value) payload.password = newPassword.value;
 
@@ -1342,7 +1624,9 @@ async function handleSaveUser(e) {
         password: newPassword.value,
         email: newEmail.value || null,
         role: newRole.value,
-        team_ids: selectedTeams
+        team_ids: selectedTeams,
+        group_ids: selectedGroups,
+        championship_ids: selectedChampionships
       };
       const res = await authFetch("/api/admin/users", {
         method: "POST",
@@ -1546,7 +1830,7 @@ async function loadAdminLogins() {
 
 // --- VIEW SWITCHING (SPA) ---
 function switchView(viewName) {
-  const views = ["dashboard", "admin-matches", "admin-rosters"];
+  const views = ["dashboard", "admin-matches", "admin-rosters", "admin-roster-detail"];
   const selected = views.includes(viewName) ? viewName : "dashboard";
   for (const view of views) {
     document.getElementById(`view-${view}`).style.display = view === selected ? "flex" : "none";

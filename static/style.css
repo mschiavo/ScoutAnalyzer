@@ -178,6 +178,17 @@ select:focus, input[type="text"]:focus, input[type="password"]:focus, input[type
   transition: background-color 0.15s, color 0.15s;
 }
 
+.dropdown-icon {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
 .dropdown-item:hover {
   background-color: var(--bg-card-alt);
   color: #38bdf8;
@@ -246,6 +257,16 @@ select:focus, input[type="text"]:focus, input[type="password"]:focus, input[type
   padding: 6px 14px;
   border-radius: 8px;
   border: 1px solid var(--border-color);
+  color: var(--text-main);
+  cursor: pointer;
+  font: inherit;
+  transition: border-color 0.15s, transform 0.15s;
+}
+
+.set-score-pill:hover,
+.set-score-pill:focus-visible {
+  border-color: var(--primary);
+  transform: translateY(-1px);
 }
 
 .set-score-pill .set-label {
@@ -291,6 +312,51 @@ select:focus, input[type="text"]:focus, input[type="password"]:focus, input[type
 .kpi-total { background: #26334d; color: #cbd5e1; }
 .kpi-rotations { background: #1e3a5f; color: #60a5fa; }
 .kpi-issues { background: rgba(239, 68, 68, 0.18); color: #f87171; }
+
+.event-code-filterbar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 8px 28px;
+  background: #101725;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.event-code-filter-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  white-space: nowrap;
+}
+
+.event-filter-divider {
+  height: 26px;
+  border-left: 1px solid #475569;
+}
+
+.event-code-filterbar label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+
+.event-code-filterbar select {
+  min-width: 96px;
+  max-width: 200px;
+  padding: 5px 8px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: 5px;
+  color: var(--text-main);
+  font-size: 0.76rem;
+}
 
 .filters-group {
   display: flex;
@@ -605,6 +671,19 @@ select:focus, input[type="text"]:focus, input[type="password"]:focus, input[type
   font-weight: 700;
   font-size: 0.8rem;
   border: 1px solid rgba(245, 158, 11, 0.4);
+}
+
+.badge-score-code {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-weight: 700;
+  font-size: 0.8rem;
+  white-space: nowrap;
+  background: rgba(16, 185, 129, 0.18);
+  color: #34d399;
+  border: 1px solid rgba(16, 185, 129, 0.45);
+  font-variant-numeric: tabular-nums;
 }
 
 .badge-setter-code {
@@ -996,6 +1075,14 @@ select:focus, input[type="text"]:focus, input[type="password"]:focus, input[type
   min-width: 0;
 }
 
+.user-scope-hint {
+  display: block;
+  margin: -4px 0 12px;
+  color: var(--text-muted);
+  font-size: 0.76rem;
+  line-height: 1.45;
+}
+
 .table-wrapper-small {
   overflow-y: auto;
   max-height: 340px;
@@ -1190,6 +1277,14 @@ select:focus, input[type="text"]:focus, input[type="password"]:focus, input[type
   border-radius: 10px;
   overflow: hidden;
   box-shadow: 0 10px 25px rgba(0, 0, 0, 0.3);
+}
+
+.roster-detail-table-wrap {
+  overflow-x: auto;
+}
+
+.roster-detail-table-wrap table {
+  min-width: 980px;
 }
 
 .admin-matches-table {
