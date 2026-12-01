@@ -225,11 +225,15 @@ class DVWParser:
                 "lineup": lineup_info
             }
 
-        # --- A. MARCATORI DI FINE SET (**1set, **2set...) ---
-        if code.startswith("**") and "SET" in code.upper():
+        # --- A. MARCATORI DI FINE SET (**1set, **2set..., talvolta **1) ---
+        set_end_match = re.fullmatch(r"\*\*(\d+)(?:SET)?", code, re.IGNORECASE)
+        if set_end_match:
+            # La colonna posizionale di Data Volley può già indicare il set
+            # successivo. Il marker, invece, chiude il set scritto nel codice.
+            ended_set = int(set_end_match.group(1))
             return {
                 "event_index": event_index,
-                "set_number": col_set,
+                "set_number": ended_set,
                 "team_code": "*",
                 "extended_code": code,
                 "is_skill": False,
@@ -293,7 +297,7 @@ class DVWParser:
             '>LUP' in code.upper() or
             sub_code.startswith("$$&") or
             (len(sub_code) >= 2 and sub_code[0] in ('p', 'P') and ':' in sub_code) or
-            (len(sub_code) >= 2 and sub_code[0] in ('c', 'C') and ':' in sub_code) or
+            (len(sub_code) >= 2 and sub_code[0] in ('c', 'C') and (':' in sub_code or '.' in sub_code)) or
             (len(sub_code) >= 2 and sub_code[0] in ('z', 'Z') and sub_code[1].isdigit()) or
             (len(sub_code) >= 2 and sub_code[0] in ('P', 'p') and sub_code[1:].isdigit()) or
             (len(sub_code) == 1 and sub_code in ('T', 't', 'C', 'c'))
@@ -427,19 +431,48 @@ class DVWParser:
 
     def _parse_scout(self):
         self.scout_events = []
-        scout_lines = self.sections.get("3SCOUT", self.sections.get("SCOUT", []))
+        scout_lines = self.sections.get("3SCOUT", self.sections.get("SCOUT3", self.sections.get("SCOUT", [])))
         current_set = 1
+        pending_set_start = None
+
+        set_start_patterns = (
+            re.compile(r"^\*P\d+>LUP$", re.IGNORECASE),
+            re.compile(r"^\*z\d+>LUP$", re.IGNORECASE),
+            re.compile(r"^aP\d+>LUP$", re.IGNORECASE),
+            re.compile(r"^az\d+>LUP$", re.IGNORECASE),
+        )
+
+        def is_set_start(index: int, set_number: int) -> bool:
+            """Riconosce le quattro righe Data Volley che iniziano il sestetto."""
+            if index + len(set_start_patterns) > len(scout_lines):
+                return False
+            for offset, pattern in enumerate(set_start_patterns):
+                parts = scout_lines[index + offset].split(";")
+                code = parts[0].strip() if parts else ""
+                if not pattern.fullmatch(code):
+                    return False
+                # Se il file valorizza la colonna set, deve concordare col set atteso.
+                if len(parts) > 8 and parts[8].isdigit() and int(parts[8]) != set_number:
+                    return False
+            return True
 
         for idx, line in enumerate(scout_lines, start=1):
             if line:
+                if pending_set_start is not None and is_set_start(idx - 1, pending_set_start):
+                    current_set = pending_set_start
+                    pending_set_start = None
+
                 event = self._parse_scout_line(line, idx, current_set)
-                self.scout_events.append(event)
-                # Se incontriamo un marcatore **Xset avanziamo al set successivo
                 code = event["extended_code"]
-                if code.startswith("**") and "SET" in code.upper():
-                    try:
-                        set_char = code[2]
-                        if set_char.isdigit():
-                            current_set = int(set_char) + 1
-                    except Exception:
-                        current_set += 1
+                set_end_match = re.fullmatch(r"\*\*(\d+)(?:SET)?", code, re.IGNORECASE)
+                if set_end_match:
+                    # **Nset chiude N. La colonna posizionale può già contenere
+                    # N+1, ma il set nuovo parte solo con le quattro righe iniziali.
+                    ended_set = int(set_end_match.group(1))
+                    event["set_number"] = ended_set
+                    current_set = ended_set
+                    pending_set_start = ended_set + 1
+                elif pending_set_start is not None:
+                    # Note o righe di coda tra marker e sestetto restano nel set chiuso.
+                    event["set_number"] = current_set
+                self.scout_events.append(event)

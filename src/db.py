@@ -297,7 +297,7 @@ def refresh_match_summary_metrics(cursor: Any, match_id: int) -> Dict[str, Any]:
     cursor.execute("""
         SELECT set_number, home_score, away_score, winning_team
         FROM match_sets
-        WHERE match_id = ?
+        WHERE match_id = ? AND home_score IS NOT NULL AND away_score IS NOT NULL
         ORDER BY set_number ASC
     """, (match_id,))
     sets = cursor.fetchall()
