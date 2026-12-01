@@ -127,7 +127,9 @@ def list_matches(current_user: User = Depends(get_current_user)):
     base_cols = """
         m.id, COALESCE(m.source_match_code, m.match_code) AS match_code, m.scheduled_date, m.home_team_id, m.away_team_id,
         m.home_sets_won, m.away_sets_won, m.final_score, m.set_scores,
-        m.sets_count, m.events_count, m.logs_count, m.scout_author,
+        (SELECT COUNT(*) FROM match_sets ms
+         WHERE ms.match_id = m.id AND ms.home_score IS NOT NULL AND ms.away_score IS NOT NULL) AS sets_count,
+        m.events_count, m.logs_count, m.scout_author,
         ht.code as home_code, ht.name as home_name,
         at.code as away_code, at.name as away_name
     """
@@ -188,7 +190,7 @@ def get_match_detail(match_id: int, current_user: User = Depends(verify_match_ac
     c.execute("""
         SELECT id, set_number, home_score, away_score, duration_minutes, winning_team
         FROM match_sets
-        WHERE match_id = ?
+        WHERE match_id = ? AND home_score IS NOT NULL AND away_score IS NOT NULL
         ORDER BY set_number
     """, (match_id,))
     sets = [dict(r) for r in c.fetchall()]
@@ -301,8 +303,8 @@ def get_match_events(
     params = [match_id]
 
     if set_number is not None:
-        query += " AND ms.set_number = ?"
-        params.append(set_number)
+        query += " AND (ms.set_number = ? OR UPPER(e.extended_code) = UPPER(?) OR UPPER(e.extended_code) = UPPER(?))"
+        params.extend([set_number, f"**{set_number}set", f"**{set_number}"])
 
     if only_errors:
         query += " AND (e.is_valid = 0 OR e.error_note IS NOT NULL)"
@@ -319,6 +321,9 @@ def get_match_events(
 
     for r in c.fetchall():
         d = dict(r)
+        end_marker = re.fullmatch(r"\*\*(\d+)(?:SET)?", d.get("extended_code") or "", re.IGNORECASE)
+        if end_marker:
+            d["set_number"] = int(end_marker.group(1))
         h_lineup = [d.pop(f"home_pos{i}") for i in range(1, 7)]
         a_lineup = [d.pop(f"away_pos{i}") for i in range(1, 7)]
 
@@ -419,7 +424,7 @@ def _audit_dvw(content, filename, path, campionato, categoria, girone, giornata,
     return {
         **result,
         "file_hash": file_hash,
-        "state_issues_count": state_result["issues_found"],
+        "state_issues_count": state_result["validation_issues_count"],
         "rotations_created": state_result["rotations_created"],
         "actions_created": state_result["actions_created"],
     }
