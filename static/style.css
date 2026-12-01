@@ -591,16 +591,23 @@ select:focus, input[type="text"]:focus, input[type="password"]:focus, input[type
 
 /* TABLE PLAY-BY-PLAY */
 .table-wrapper {
-  overflow-y: auto;
+  overflow: auto;
   flex: 1;
   min-height: 0;
 }
 
 .events-table {
-  width: 100%;
+  width: max-content;
+  min-width: 100%;
+  table-layout: auto;
   border-collapse: collapse;
   font-size: 0.85rem;
   text-align: left;
+}
+
+.events-table th,
+.events-table td {
+  white-space: nowrap;
 }
 
 .events-table th {
@@ -618,6 +625,19 @@ select:focus, input[type="text"]:focus, input[type="password"]:focus, input[type
   padding: 8px 12px;
   border-bottom: 1px solid #1a253a;
   color: #e2e8f0;
+}
+
+.events-table th:last-child,
+.events-table td:last-child {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  max-width: min(36vw, 480px);
+}
+
+.events-table td:last-child .error-tag {
+  display: block;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .events-table tbody tr {
