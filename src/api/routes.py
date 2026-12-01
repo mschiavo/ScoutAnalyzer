@@ -12,7 +12,8 @@ from src.dvw_parser import DVWParser
 from src.ingestion_manager import DuplicateMatch, IngestionManager, UnknownRoster, scout_section_hash
 from src.state_engine import MatchStateEngine
 from src.roster_manager import RosterManager
-from src.api.auth import User, get_current_user, require_admin, verify_password, create_access_token
+from src.api.auth import (User, get_current_user, require_admin, require_upload_access,
+                          load_user_access_scope, verify_password, create_access_token)
 
 router = APIRouter(prefix="/api", tags=["ScoutAnalyzer API"])
 logger = logging.getLogger(__name__)
@@ -95,9 +96,7 @@ def login(payload: LoginRequest, request: Request):
         VALUES (?, ?, ?, ?, 'SUCCESS')
     """, (user_id, payload.username, ip_addr, user_agent))
 
-    # Carica squadre autorizzate
-    c.execute("SELECT team_id FROM user_teams WHERE user_id = ?", (user_id,))
-    team_ids = [r["team_id"] for r in c.fetchall()]
+    scope = load_user_access_scope(c, user_id)
 
     conn.commit()
     conn.close()
@@ -113,7 +112,7 @@ def login(payload: LoginRequest, request: Request):
             "username": row["username"],
             "role": row["role"],
             "email": row["email"],
-            "team_ids": team_ids
+            **scope
         }
     }
 
@@ -128,7 +127,9 @@ def list_matches(current_user: User = Depends(get_current_user)):
     base_cols = """
         m.id, COALESCE(m.source_match_code, m.match_code) AS match_code, m.scheduled_date, m.home_team_id, m.away_team_id,
         m.home_sets_won, m.away_sets_won, m.final_score, m.set_scores,
-        m.sets_count, m.events_count, m.logs_count, m.scout_author,
+        (SELECT COUNT(*) FROM match_sets ms
+         WHERE ms.match_id = m.id AND ms.home_score IS NOT NULL AND ms.away_score IS NOT NULL) AS sets_count,
+        m.events_count, m.logs_count, m.scout_author,
         ht.code as home_code, ht.name as home_name,
         at.code as away_code, at.name as away_name
     """
@@ -189,7 +190,7 @@ def get_match_detail(match_id: int, current_user: User = Depends(verify_match_ac
     c.execute("""
         SELECT id, set_number, home_score, away_score, duration_minutes, winning_team
         FROM match_sets
-        WHERE match_id = ?
+        WHERE match_id = ? AND home_score IS NOT NULL AND away_score IS NOT NULL
         ORDER BY set_number
     """, (match_id,))
     sets = [dict(r) for r in c.fetchall()]
@@ -303,8 +304,8 @@ def get_match_events(
     params = [match_id]
 
     if set_number is not None:
-        query += " AND ms.set_number = ?"
-        params.append(set_number)
+        query += " AND (ms.set_number = ? OR UPPER(e.extended_code) = UPPER(?) OR UPPER(e.extended_code) = UPPER(?))"
+        params.extend([set_number, f"**{set_number}set", f"**{set_number}"])
 
     if only_errors:
         query += " AND (e.is_valid = 0 OR e.error_note IS NOT NULL)"
@@ -321,6 +322,9 @@ def get_match_events(
 
     for r in c.fetchall():
         d = dict(r)
+        end_marker = re.fullmatch(r"\*\*(\d+)(?:SET)?", d.get("extended_code") or "", re.IGNORECASE)
+        if end_marker:
+            d["set_number"] = int(end_marker.group(1))
         h_lineup = [d.pop(f"home_pos{i}") for i in range(1, 7)]
         a_lineup = [d.pop(f"away_pos{i}") for i in range(1, 7)]
 
@@ -421,7 +425,7 @@ def _audit_dvw(content, filename, path, campionato, categoria, girone, giornata,
     return {
         **result,
         "file_hash": file_hash,
-        "state_issues_count": state_result["issues_found"],
+        "state_issues_count": state_result["validation_issues_count"],
         "rotations_created": state_result["rotations_created"],
         "actions_created": state_result["actions_created"],
     }
@@ -438,7 +442,7 @@ async def audit_upload(
     replace_file_hash: Optional[str] = Form(None),
     create_new: bool = Form(False),
     roster_policy: Literal["ask", "add", "skip"] = Form("ask"),
-    current_user: User = Depends(require_admin)
+    current_user: User = Depends(require_upload_access)
 ):
     import tempfile
     filename = os.path.basename(file.filename or "match.dvw")
@@ -448,6 +452,25 @@ async def audit_upload(
         with open(path, "wb") as stream:
             stream.write(content)
         try:
+            if current_user.role == "SUPER_SCOUT":
+                parsed = DVWParser(path).parse()
+                match_teams = parsed.get("teams", {})
+                team_codes = {match_teams.get(f"{side}_code") for side in ("home", "away")}
+                team_codes.discard(None)
+                conn = get_db_connection()
+                cursor = conn.cursor()
+                if team_codes:
+                    placeholders = ",".join("?" for _ in team_codes)
+                    cursor.execute(f"SELECT id FROM teams WHERE code IN ({placeholders})", list(team_codes))
+                    match_team_ids = {row["id"] for row in cursor.fetchall()}
+                else:
+                    match_team_ids = set()
+                conn.close()
+                if not match_team_ids.intersection(current_user.team_ids):
+                    raise HTTPException(
+                        status_code=403,
+                        detail="Puoi caricare solo gare che coinvolgono almeno una squadra assegnata al tuo profilo."
+                    )
             return _audit_dvw(content, filename, path, campionato, categoria, girone, giornata, replace_match_id,
                               roster_policy, create_new, replace_file_hash)
         except HTTPException:

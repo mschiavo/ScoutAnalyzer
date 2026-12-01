@@ -214,7 +214,7 @@ CREATE TABLE IF NOT EXISTS users (
     username TEXT UNIQUE NOT NULL,
     password_hash TEXT NOT NULL,
     email TEXT UNIQUE,
-    role TEXT CHECK(role IN ('ADMIN', 'SCOUT')) DEFAULT 'SCOUT',
+    role TEXT CHECK(role IN ('ADMIN', 'SCOUT', 'SUPER_SCOUT')) DEFAULT 'SCOUT',
     is_active BOOLEAN DEFAULT 1,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
@@ -231,6 +231,26 @@ CREATE TABLE IF NOT EXISTS user_teams (
     UNIQUE(user_id, team_id)
 );
 
+CREATE TABLE IF NOT EXISTS user_groups (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    group_id INTEGER NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+    FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE CASCADE,
+    UNIQUE(user_id, group_id)
+);
+
+CREATE TABLE IF NOT EXISTS user_championships (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    championship_id INTEGER NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+    FOREIGN KEY (championship_id) REFERENCES championships(id) ON DELETE CASCADE,
+    UNIQUE(user_id, championship_id)
+);
+
 -- 16. Tabella Tracciamento Accessi / Audit Login
 CREATE TABLE IF NOT EXISTS user_logins (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -244,4 +264,6 @@ CREATE TABLE IF NOT EXISTS user_logins (
 );
 
 CREATE INDEX IF NOT EXISTS idx_user_teams_user ON user_teams(user_id);
+CREATE INDEX IF NOT EXISTS idx_user_groups_user ON user_groups(user_id);
+CREATE INDEX IF NOT EXISTS idx_user_championships_user ON user_championships(user_id);
 CREATE INDEX IF NOT EXISTS idx_user_logins_user ON user_logins(user_id, logged_at);

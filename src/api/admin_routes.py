@@ -5,7 +5,8 @@ import tempfile
 from contextlib import closing
 from pathlib import Path
 import sqlite3
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any, List, Optional, Literal
+from datetime import date
 from fastapi import APIRouter, HTTPException, Depends, Body, Query, status
 from pydantic import BaseModel, Field, field_validator
 
@@ -27,15 +28,19 @@ class CreateUserRequest(BaseModel):
     username: str
     password: str
     email: Optional[str] = None
-    role: str = "SCOUT"
-    team_ids: List[int] = []
+    role: Literal["SCOUT", "SUPER_SCOUT", "ADMIN"] = "SCOUT"
+    team_ids: List[int] = Field(default_factory=list)
+    group_ids: List[int] = Field(default_factory=list)
+    championship_ids: List[int] = Field(default_factory=list)
 
 class UpdateUserRequest(BaseModel):
     email: Optional[str] = None
-    role: Optional[str] = None
+    role: Optional[Literal["SCOUT", "SUPER_SCOUT", "ADMIN"]] = None
     is_active: Optional[int] = None
     password: Optional[str] = None
     team_ids: Optional[List[int]] = None
+    group_ids: Optional[List[int]] = None
+    championship_ids: Optional[List[int]] = None
 
 class TerminalRuleSchema(BaseModel):
     description: str
@@ -59,6 +64,29 @@ class TeamRosterSettings(BaseModel):
     @classmethod
     def trim_name(cls, value):
         return value.strip() if isinstance(value, str) else value
+
+
+class RosterPlayerUpdate(BaseModel):
+    code: str = Field(min_length=1, max_length=40, pattern=r"^[A-Za-z0-9_-]+$")
+    first_name: str = Field(min_length=1, max_length=100)
+    last_name: str = Field(min_length=1, max_length=100)
+    birth_year: Optional[int] = Field(default=None, ge=1900, le=2100)
+    role_id: Optional[int] = None
+    shirt_number: Optional[int] = Field(default=None, ge=0, le=99)
+    valid_from: Optional[str] = None
+    valid_to: Optional[str] = None
+
+    @field_validator("first_name", "last_name", mode="before")
+    @classmethod
+    def trim_player_name(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+    @field_validator("valid_from", "valid_to")
+    @classmethod
+    def validate_optional_date(cls, value):
+        if value:
+            date.fromisoformat(value)
+        return value or None
 
 # --- 1. SQUADRE PER ASSEGNAZIONE ---
 @admin_router.get("/teams")
@@ -175,6 +203,18 @@ def import_a3f_b_team_catalog():
         for code, name, roster_code in A3F_B_2026_2027_TEAMS:
             cursor.execute("SELECT id, roster_code FROM teams WHERE code = ?", (code,))
             existing = cursor.fetchone()
+            if not existing:
+                cursor.execute("""
+                    SELECT id, roster_code FROM teams
+                    WHERE roster_code = ? AND code LIKE 'PENDING_A3F_B_%'
+                """, (roster_code,))
+                existing = cursor.fetchone()
+                if existing:
+                    cursor.execute("SELECT 1 FROM teams WHERE code = ? AND id != ?", (code, existing[0]))
+                    if cursor.fetchone():
+                        conflicts.append(f"{name}: il codice squadra DVW {code} è già assegnato.")
+                        continue
+                    cursor.execute("UPDATE teams SET code = ? WHERE id = ?", (code, existing[0]))
             if existing and existing[1] and existing[1] != roster_code:
                 conflicts.append(f"{name}: codice roster esistente {existing[1]}, catalogo {roster_code}.")
                 continue
@@ -220,8 +260,9 @@ def roster_detail(team_id: int):
         if cursor.fetchone() is None:
             raise HTTPException(status_code=404, detail="Squadra non trovata")
         cursor.execute("""
-            SELECT p.first_name, p.last_name, r.name AS role, tp.shirt_number,
-                   tp.valid_from, tp.valid_to
+            SELECT tp.id AS team_player_id, p.id AS player_id, p.code,
+                   p.first_name, p.last_name, p.birth_year, p.role_id,
+                   r.name AS role, tp.shirt_number, tp.valid_from, tp.valid_to
             FROM team_players tp
             JOIN players p ON p.id = tp.player_id
             LEFT JOIN roles r ON r.id = p.role_id
@@ -230,6 +271,51 @@ def roster_detail(team_id: int):
                      tp.shirt_number, p.last_name, p.first_name
         """, (team_id,))
         return [dict(row) for row in cursor.fetchall()]
+
+
+@admin_router.get("/roster-roles")
+def list_roster_roles():
+    with closing(get_db_connection()) as conn:
+        cursor = conn.cursor()
+        cursor.execute("SELECT id, code, name FROM roles ORDER BY name")
+        return [dict(row) for row in cursor.fetchall()]
+
+
+@admin_router.put("/rosters/{team_id}/players/{team_player_id}")
+def update_roster_player(team_id: int, team_player_id: int, payload: RosterPlayerUpdate):
+    with closing(get_db_connection()) as conn:
+        cursor = conn.cursor()
+        cursor.execute("""
+            SELECT p.id FROM team_players tp
+            JOIN players p ON p.id = tp.player_id
+            WHERE tp.id = ? AND tp.team_id = ?
+        """, (team_player_id, team_id))
+        player = cursor.fetchone()
+        if player is None:
+            raise HTTPException(status_code=404, detail="Atleta non trovata nel roster.")
+
+        cursor.execute("SELECT id FROM players WHERE code = ? AND id != ?", (payload.code, player[0]))
+        if cursor.fetchone():
+            raise HTTPException(status_code=409, detail="Codice atleta già assegnato a un'altra atleta.")
+        if payload.role_id is not None:
+            cursor.execute("SELECT 1 FROM roles WHERE id = ?", (payload.role_id,))
+            if cursor.fetchone() is None:
+                raise HTTPException(status_code=422, detail="Ruolo selezionato non valido.")
+        if payload.valid_from and payload.valid_to and payload.valid_to < payload.valid_from:
+            raise HTTPException(status_code=422, detail="La data di fine validità precede quella iniziale.")
+
+        cursor.execute("""
+            UPDATE players
+            SET code = ?, first_name = ?, last_name = ?, birth_year = ?, role_id = ?
+            WHERE id = ?
+        """, (payload.code, payload.first_name, payload.last_name, payload.birth_year,
+              payload.role_id, player[0]))
+        cursor.execute("""
+            UPDATE team_players SET shirt_number = ?, valid_from = ?, valid_to = ?
+            WHERE id = ? AND team_id = ?
+        """, (payload.shirt_number, payload.valid_from, payload.valid_to, team_player_id, team_id))
+        conn.commit()
+    return {"status": "SUCCESS"}
 
 
 @admin_router.delete("/rosters/{team_id}")
@@ -259,6 +345,42 @@ def _check_inactive_rosters(cursor, match_id=None, reactivate=False):
 
 
 # --- 2. GESTIONE UTENTI CRUD ---
+@admin_router.get("/user-scope-options")
+def list_user_scope_options():
+    with closing(get_db_connection()) as conn:
+        cursor = conn.cursor()
+        cursor.execute("SELECT id, code, name FROM championships ORDER BY code, name")
+        championships = [dict(row) for row in cursor.fetchall()]
+        cursor.execute("""
+            SELECT g.id, g.code, g.name, c.id AS championship_id,
+                   c.code AS championship_code, c.name AS championship_name
+            FROM groups g JOIN championships c ON c.id = g.championship_id
+            ORDER BY c.code, g.code, g.name
+        """)
+        groups = [dict(row) for row in cursor.fetchall()]
+    return {"championships": championships, "groups": groups}
+
+
+def _validate_scope_ids(cursor, table, ids, label):
+    if not ids:
+        return
+    placeholders = ",".join("?" for _ in ids)
+    cursor.execute(f"SELECT id FROM {table} WHERE id IN ({placeholders})", ids)
+    found = {row[0] if isinstance(row, (tuple, list)) else row["id"] for row in cursor.fetchall()}
+    missing = sorted(set(ids) - found)
+    if missing:
+        raise HTTPException(status_code=422, detail=f"Selezione {label} non valida: {missing}.")
+
+
+def _replace_user_scope(cursor, user_id, table, foreign_key, ids):
+    cursor.execute(f"DELETE FROM {table} WHERE user_id = ?", (user_id,))
+    if ids:
+        cursor.executemany(
+            f"INSERT OR IGNORE INTO {table} (user_id, {foreign_key}) VALUES (?, ?)",
+            [(user_id, scope_id) for scope_id in sorted(set(ids))]
+        )
+
+
 @admin_router.get("/users")
 def list_users():
     conn = get_db_connection()
@@ -280,6 +402,23 @@ def list_users():
         teams = [dict(tr) for tr in c.fetchall()]
         u["team_ids"] = [t["id"] for t in teams]
         u["teams"] = teams
+        c.execute("""
+            SELECT g.id, g.code, g.name, ch.code AS championship_code
+            FROM user_groups ug JOIN groups g ON g.id = ug.group_id
+            JOIN championships ch ON ch.id = g.championship_id
+            WHERE ug.user_id = ? ORDER BY ch.code, g.code
+        """, (u["id"],))
+        groups = [dict(gr) for gr in c.fetchall()]
+        u["group_ids"] = [gr["id"] for gr in groups]
+        u["groups"] = groups
+        c.execute("""
+            SELECT ch.id, ch.code, ch.name FROM user_championships uc
+            JOIN championships ch ON ch.id = uc.championship_id
+            WHERE uc.user_id = ? ORDER BY ch.code
+        """, (u["id"],))
+        championships = [dict(ch) for ch in c.fetchall()]
+        u["championship_ids"] = [ch["id"] for ch in championships]
+        u["championships"] = championships
         users.append(u)
     conn.close()
     return users
@@ -288,6 +427,14 @@ def list_users():
 def create_user(payload: CreateUserRequest):
     conn = get_db_connection()
     c = conn.cursor()
+
+    try:
+        _validate_scope_ids(c, "teams", payload.team_ids, "squadre")
+        _validate_scope_ids(c, "groups", payload.group_ids, "gironi")
+        _validate_scope_ids(c, "championships", payload.championship_ids, "campionati/categorie")
+    except HTTPException:
+        conn.close()
+        raise
 
     c.execute("SELECT id FROM users WHERE username = ?", (payload.username,))
     if c.fetchone():
@@ -305,6 +452,8 @@ def create_user(payload: CreateUserRequest):
         if payload.team_ids:
             records = [(user_id, t_id) for t_id in payload.team_ids]
             c.executemany("INSERT OR IGNORE INTO user_teams (user_id, team_id) VALUES (?, ?)", records)
+        _replace_user_scope(c, user_id, "user_groups", "group_id", payload.group_ids)
+        _replace_user_scope(c, user_id, "user_championships", "championship_id", payload.championship_ids)
 
         conn.commit()
         try:
@@ -323,7 +472,9 @@ def create_user(payload: CreateUserRequest):
         "username": payload.username,
         "email": payload.email,
         "role": payload.role,
-        "team_ids": payload.team_ids
+        "team_ids": payload.team_ids,
+        "group_ids": payload.group_ids,
+        "championship_ids": payload.championship_ids
     }
 
 @admin_router.put("/users/{user_id}")
@@ -335,6 +486,17 @@ def update_user(user_id: int, payload: UpdateUserRequest):
     if not row:
         conn.close()
         raise HTTPException(status_code=404, detail="Utente non trovato.")
+
+    try:
+        if payload.team_ids is not None:
+            _validate_scope_ids(c, "teams", payload.team_ids, "squadre")
+        if payload.group_ids is not None:
+            _validate_scope_ids(c, "groups", payload.group_ids, "gironi")
+        if payload.championship_ids is not None:
+            _validate_scope_ids(c, "championships", payload.championship_ids, "campionati/categorie")
+    except HTTPException:
+        conn.close()
+        raise
 
     updates = []
     params = []
@@ -362,6 +524,11 @@ def update_user(user_id: int, payload: UpdateUserRequest):
             records = [(user_id, t_id) for t_id in payload.team_ids]
             c.executemany("INSERT OR IGNORE INTO user_teams (user_id, team_id) VALUES (?, ?)", records)
 
+    if payload.group_ids is not None:
+        _replace_user_scope(c, user_id, "user_groups", "group_id", payload.group_ids)
+    if payload.championship_ids is not None:
+        _replace_user_scope(c, user_id, "user_championships", "championship_id", payload.championship_ids)
+
     conn.commit()
     try:
         from src.storage_manager import StorageManager
@@ -374,6 +541,10 @@ def update_user(user_id: int, payload: UpdateUserRequest):
     updated_user = dict(c.fetchone())
     c.execute("SELECT team_id FROM user_teams WHERE user_id = ?", (user_id,))
     updated_user["team_ids"] = [r["team_id"] for r in c.fetchall()]
+    c.execute("SELECT group_id FROM user_groups WHERE user_id = ?", (user_id,))
+    updated_user["group_ids"] = [r["group_id"] for r in c.fetchall()]
+    c.execute("SELECT championship_id FROM user_championships WHERE user_id = ?", (user_id,))
+    updated_user["championship_ids"] = [r["championship_id"] for r in c.fetchall()]
 
     conn.close()
     return updated_user
@@ -520,7 +691,7 @@ def revalidate_all_matches(reactivate_rosters: bool = False):
                     "match_id": m["id"],
                     "match_code": m["match_code"],
                     "status": "SUCCESS",
-                    "issues_count": len(engine.issues)
+                    "issues_count": s_res["validation_issues_count"]
                 })
             except Exception as e:
                 logger.error(f"Errore durante rivalutazione match {m['id']}: {e}")
@@ -561,7 +732,9 @@ def revalidate_single_match(match_id: int, reactivate_rosters: bool = False,
         SELECT 
             m.id, COALESCE(m.source_match_code, m.match_code) AS match_code, m.scheduled_date, m.home_team_id, m.away_team_id,
             m.home_sets_won, m.away_sets_won, m.final_score, m.set_scores,
-            m.sets_count, m.events_count, m.logs_count, m.scout_author,
+            (SELECT COUNT(*) FROM match_sets ms
+             WHERE ms.match_id = m.id AND ms.home_score IS NOT NULL AND ms.away_score IS NOT NULL) AS sets_count,
+            m.events_count, m.logs_count, m.scout_author,
             ht.code as home_code, ht.name as home_name,
             at.code as away_code, at.name as away_name
         FROM matches m
@@ -577,7 +750,7 @@ def revalidate_single_match(match_id: int, reactivate_rosters: bool = False,
     return {
         "status": "SUCCESS",
         "match_id": match_id,
-        "issues_count": len(engine.issues),
+        "issues_count": s_res["validation_issues_count"],
         "match": dict(m_row)
     }
 

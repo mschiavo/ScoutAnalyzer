@@ -22,6 +22,35 @@ class User(BaseModel):
     email: Optional[str] = None
     role: str
     team_ids: List[int] = []
+    group_ids: List[int] = []
+    championship_ids: List[int] = []
+
+
+def load_user_access_scope(cursor, user_id: int) -> Dict[str, List[int]]:
+    """Return direct assignments plus teams inherited from group/category scopes."""
+    cursor.execute("SELECT team_id FROM user_teams WHERE user_id = ?", (user_id,))
+    team_ids = {row[0] if isinstance(row, (tuple, list)) else row["team_id"] for row in cursor.fetchall()}
+    cursor.execute("SELECT group_id FROM user_groups WHERE user_id = ?", (user_id,))
+    group_ids = [row[0] if isinstance(row, (tuple, list)) else row["group_id"] for row in cursor.fetchall()]
+    cursor.execute("SELECT championship_id FROM user_championships WHERE user_id = ?", (user_id,))
+    championship_ids = [row[0] if isinstance(row, (tuple, list)) else row["championship_id"] for row in cursor.fetchall()]
+
+    if group_ids:
+        placeholders = ",".join("?" for _ in group_ids)
+        cursor.execute(f"SELECT id FROM teams WHERE group_id IN ({placeholders})", group_ids)
+        team_ids.update(row[0] if isinstance(row, (tuple, list)) else row["id"] for row in cursor.fetchall())
+    if championship_ids:
+        placeholders = ",".join("?" for _ in championship_ids)
+        cursor.execute(f"""
+            SELECT t.id FROM teams t JOIN groups g ON g.id = t.group_id
+            WHERE g.championship_id IN ({placeholders})
+        """, championship_ids)
+        team_ids.update(row[0] if isinstance(row, (tuple, list)) else row["id"] for row in cursor.fetchall())
+    return {
+        "team_ids": sorted(team_ids),
+        "group_ids": group_ids,
+        "championship_ids": championship_ids,
+    }
 
 def hash_password(plain_password: str) -> str:
     pwd_bytes = plain_password.encode("utf-8")
@@ -107,9 +136,7 @@ def get_current_user(request: Request, token: Optional[str] = Depends(oauth2_sch
             detail="Utente disabilitato o inesistente."
         )
 
-    # Carica team_ids associati
-    c.execute("SELECT team_id FROM user_teams WHERE user_id = ?", (user_id,))
-    team_ids = [r[0] if isinstance(r, (tuple, list)) else r["team_id"] for r in c.fetchall()]
+    scope = load_user_access_scope(c, user_id)
     conn.close()
 
     u_id = row[0] if isinstance(row, (tuple, list)) else row["id"]
@@ -122,7 +149,7 @@ def get_current_user(request: Request, token: Optional[str] = Depends(oauth2_sch
         username=u_name,
         email=u_email,
         role=u_role,
-        team_ids=team_ids
+        **scope
     )
 
 def require_admin(current_user: User = Depends(get_current_user)) -> User:
@@ -130,5 +157,14 @@ def require_admin(current_user: User = Depends(get_current_user)) -> User:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Operazione riservata esclusivamente agli amministratori."
+        )
+    return current_user
+
+
+def require_upload_access(current_user: User = Depends(get_current_user)) -> User:
+    if current_user.role not in ("ADMIN", "SUPER_SCOUT"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Il caricamento dei file è riservato agli amministratori e ai Super Scout."
         )
     return current_user

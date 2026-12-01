@@ -1,6 +1,7 @@
 import os
 import json
 import logging
+import re
 from typing import Dict, List, Any, Optional
 from src.db import get_db_connection
 
@@ -64,6 +65,22 @@ class MatchStateEngine:
             cursor.execute("DELETE FROM actions WHERE match_id = ?", (self.match_id,))
             cursor.execute("DELETE FROM rotations WHERE match_id = ?", (self.match_id,))
             cursor.execute("DELETE FROM validation_logs WHERE match_id = ? AND validation_source NOT IN ('SYNTAX', 'ROSTER', 'ROSTER_VARIATION')", (self.match_id,))
+
+            # Rimuove i vecchi errori sintattici emessi da versioni che non
+            # accettavano il punto come separatore del cambio atleta.
+            cursor.execute("""
+                SELECT l.id, e.extended_code
+                FROM validation_logs l
+                JOIN events e ON e.match_id = l.match_id AND e.event_index = l.line_number
+                WHERE l.match_id = ? AND l.validation_source = 'SYNTAX'
+            """, (self.match_id,))
+            obsolete_syntax_ids = [
+                row[0] for row in cursor.fetchall()
+                if re.fullmatch(r"[*aA][cC]\d{1,2}[.:]\d{1,2}", row[1] or "")
+            ]
+            if obsolete_syntax_ids:
+                cursor.executemany("DELETE FROM validation_logs WHERE id = ?", [(log_id,) for log_id in obsolete_syntax_ids])
+
             cursor.execute("""
                 UPDATE events SET is_valid = NOT EXISTS (
                     SELECT 1 FROM validation_logs l WHERE l.match_id = events.match_id
@@ -148,7 +165,7 @@ class MatchStateEngine:
                         """, (self.match_id, self.match_code, f"SET_{s_num}", err_msg))
 
             from src.db import refresh_match_summary_metrics
-            refresh_match_summary_metrics(cursor, self.match_id)
+            summary_metrics = refresh_match_summary_metrics(cursor, self.match_id)
 
             conn.commit()
             return {
@@ -156,7 +173,8 @@ class MatchStateEngine:
                 "match_id": self.match_id,
                 "actions_created": total_actions,
                 "rotations_created": total_rotations,
-                "issues_found": len(self.issues)
+                "issues_found": len(self.issues),
+                "validation_issues_count": summary_metrics["logs_count"]
             }
         except Exception as e:
             conn.rollback()
@@ -303,8 +321,8 @@ class MatchStateEngine:
                         away_setter_pos = away_pos.index(away_setter_num) + 1
                 continue
 
-            # --- F. SOSTITUZIONI (*c[OUT]:[IN] o ac[OUT]:[IN]) ---
-            if len(code) >= 3 and code[1] in ('c', 'C') and ':' in code:
+            # --- F. SOSTITUZIONI (*c[OUT]:[IN] o *c[OUT].[IN], anche lato ospite) ---
+            if len(code) >= 3 and code[1] in ('c', 'C') and (':' in code or '.' in code):
                 t_char = code[0]
                 if t_char == '*':
                     home_substitutions_count += 1
@@ -318,7 +336,8 @@ class MatchStateEngine:
                         self._log_issue(cursor, ev_idx, code, err_msg, ev_id)
 
                 try:
-                    parts_sub = code[2:].split(':')
+                    separator = ':' if ':' in code else '.'
+                    parts_sub = code[2:].split(separator)
                     p_out = int(parts_sub[0]) if parts_sub[0].strip().isdigit() else None
                     p_in = int(parts_sub[1]) if len(parts_sub) > 1 and parts_sub[1].strip().isdigit() else None
                     if p_out is not None and p_in is not None:

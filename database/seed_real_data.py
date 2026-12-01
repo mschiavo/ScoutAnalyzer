@@ -19,14 +19,14 @@ B1F_B_2026_2027_TEAMS = (
 
 # I codici .sq sono ufficiali; il codice DVW sarà risolto al primo scout importato.
 A3F_B_2026_2027_TEAMS = (
-    ("PENDING_A3F_B_2632", "Azimut Giorgione TV", "2632"),
-    ("PENDING_A3F_B_2633", "Smapiù Arena Volley VR", "2633"),
-    ("PENDING_A3F_B_2630", "Banca Annia Aduna Women PD", "2630"),
-    ("PENDING_A3F_B_2637", "V&V Modena", "2637"),
-    ("PENDING_A3F_B_2631", "Olympia di Navigazione RA", "2631"),
-    ("PENDING_A3F_B_2636", "CO.GE. Vesuvio Oplonti NA", "2636"),
-    ("PENDING_A3F_B_2635", "Zero5 Castellana Grotte BA", "2635"),
-    ("PENDING_A3F_B_2634", "Tonno Callipo Calabria VV", "2634"),
+    ("AZI26", "Azimut Giorgione TV", "2632"),
+    ("SMA26", "Smapiù Arena Volley VR", "2633"),
+    ("BAN26", "Banca Annia Aduna Women PD", "2630"),
+    ("MDN26", "V&V Modena", "2637"),
+    ("OLY26", "Olympia di Navigazione RA", "2631"),
+    ("COG26", "CO.GE. Vesuvio Oplonti NA", "2636"),
+    ("ZER26", "Zero5 Castellana Grotte BA", "2635"),
+    ("TON26", "Tonno Callipo Calabria VV", "2634"),
 )
 
 DB_PATH = "scoutanalyzer.db"

@@ -155,7 +155,13 @@ class IngestionManager:
                 cursor.execute("SELECT id FROM match_sets WHERE match_id = ? AND set_number = ?", (match_id, set_num))
                 set_id_map[set_num] = cursor.fetchone()[0]
 
-            event_sets = {event.get("set_number", 1) for event in parsed_data.get("events", [])}
+            # I set di fallback si ricavano da azioni di gioco, mai da marker,
+            # note o righe di sistema (es. **5set con colonna posizionale 6).
+            event_sets = {
+                event.get("set_number", 1)
+                for event in parsed_data.get("events", [])
+                if event.get("skill") is not None
+            }
             for fallback_set in sorted(event_sets):
                 if fallback_set not in set_id_map:
                     cursor.execute("""
