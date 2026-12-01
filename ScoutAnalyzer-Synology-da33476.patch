@@ -1,0 +1,549 @@
+diff --git a/.dockerignore b/.dockerignore
+new file mode 100644
+index 0000000..23fb081
+--- /dev/null
++++ b/.dockerignore
+@@ -0,0 +1,11 @@
++.git
++.env
++.env.*
++data/
++storage/
++scoutanalyzer.db*
++**/__pycache__/
++.pytest_cache/
++.venv/
++*.zip
++*.tar.gz
+diff --git a/.env.synology.example b/.env.synology.example
+new file mode 100644
+index 0000000..e608c93
+--- /dev/null
++++ b/.env.synology.example
+@@ -0,0 +1,3 @@
++# Copiare come .env nella cartella del progetto Compose.
++JWT_SECRET=
++SCOUT_ADMIN_PASSWORD=
+diff --git a/.gitignore b/.gitignore
+index c3c8084..10e9f2a 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -74,4 +74,7 @@ out/
+ 
+ # Managed storage for uploaded DVW files
+ storage/dvw/*
+-!storage/dvw/.gitkeep
+\ No newline at end of file
++!storage/dvw/.gitkeep
++
++# Dati locali del deploy Synology
++/data/
+diff --git a/Dockerfile b/Dockerfile
+index b2e353f..0e8e294 100644
+--- a/Dockerfile
++++ b/Dockerfile
+@@ -1,38 +1,22 @@
+-# ScoutAnalyzer 3000 - Dockerfile per Synology NAS e ambienti on-premise
+-FROM python:3.11-slim
+-
+-# Evita la generazione di file .pyc e forza l'output log non bufferizzato
+-ENV PYTHONDONTWRITEBYTECODE=1 \
+-    PYTHONUNBUFFERED=1 \
+-    SCOUT_DB_PATH=/app/data/scoutanalyzer.db \
+-    STORAGE_BACKEND=local \
+-    PORT=8000
+-
+-WORKDIR /app
+-
+-# Installazione dipendenze di sistema minime per compilazione e salute container
+-RUN apt-get update && apt-get install -y --no-install-recommends \
+-    curl \
+-    && rm -rf /var/lib/apt/lists/*
+-
+-# Installazione dipendenze Python
+-COPY requirements.txt .
+-RUN pip install --no-cache-dir --upgrade pip && \
+-    pip install --no-cache-dir -r requirements.txt
+-
+-# Copia dei sorgenti dell'applicazione
+-COPY . .
+-
+-# Creazione delle directory per i volumi persistenti e symlink di sicurezza
+-RUN mkdir -p /app/data /app/storage /app/config && \
+-    ln -sf /app/data/scoutanalyzer.db /app/scoutanalyzer.db
+-
+-# Esposizione della porta Web
+-EXPOSE 8000
+-
+-# Healthcheck per monitorare lo stato del container
+-HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+-    CMD curl -f http://localhost:8000/ || exit 1
+-
+-# Inizializzazione DB (migrazioni automatiche) e avvio server Uvicorn
+-CMD ["sh", "-c", "mkdir -p /app/data && ln -sf /app/data/scoutanalyzer.db /app/scoutanalyzer.db && python database/setup_db.py && uvicorn web_app:app --host 0.0.0.0 --port 8000"]
++FROM python:3.12-slim
++
++ENV PYTHONDONTWRITEBYTECODE=1 \
++    PYTHONUNBUFFERED=1 \
++    SCOUT_DB_PATH=/app/data/scoutanalyzer.db \
++    STORAGE_BACKEND=local \
++    PORT=8000
++
++WORKDIR /app
++
++COPY requirements.txt ./
++RUN pip install --no-cache-dir -r requirements.txt
++
++COPY . .
++RUN mkdir -p /app/data /app/storage
++
++EXPOSE 8000
++
++HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
++    CMD ["python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/api/version', timeout=3).close()"]
++
++CMD ["uvicorn", "web_app:app", "--host", "0.0.0.0", "--port", "8000"]
+diff --git a/database/schema.sql b/database/schema.sql
+index de213af..7a6c7eb 100644
+--- a/database/schema.sql
++++ b/database/schema.sql
+@@ -179,6 +179,7 @@ CREATE TABLE IF NOT EXISTS validation_logs (
+     line_number INTEGER,
+     raw_code TEXT,
+     parsed_status TEXT CHECK(parsed_status IN ('OK', 'WARNING', 'ERROR')) DEFAULT 'OK',
++    validation_source TEXT NOT NULL DEFAULT 'STATE',
+     error_summary TEXT,
+     validated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+     FOREIGN KEY (match_id) REFERENCES matches(id) ON DELETE CASCADE
+diff --git a/database/setup_db.py b/database/setup_db.py
+index 9fddfcb..cc92ba1 100644
+--- a/database/setup_db.py
++++ b/database/setup_db.py
+@@ -1,6 +1,7 @@
+ import sys
+ import os
+ import sqlite3
++from typing import Optional
+ 
+ # Assicura che la radice del repository sia sempre in sys.path
+ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+@@ -189,6 +190,7 @@ CREATE TABLE IF NOT EXISTS validation_logs (
+     line_number INTEGER,
+     raw_code TEXT,
+     parsed_status TEXT CHECK(parsed_status IN ('OK', 'WARNING', 'ERROR')) DEFAULT 'OK',
++    validation_source TEXT NOT NULL DEFAULT 'STATE',
+     error_summary TEXT,
+     validated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+     FOREIGN KEY (match_id) REFERENCES matches(id) ON DELETE CASCADE
+@@ -283,6 +285,10 @@ def create_database(db_path: Optional[str] = None):
+         if col_name not in m_cols:
+             cursor.execute(f"ALTER TABLE matches ADD COLUMN {col_name} {col_type}")
+ 
++    cursor.execute("PRAGMA table_info(validation_logs)")
++    if "validation_source" not in {row[1] for row in cursor.fetchall()}:
++        cursor.execute("ALTER TABLE validation_logs ADD COLUMN validation_source TEXT NOT NULL DEFAULT 'STATE'")
++
+     # Inserimento ruoli standard pallavolo se non presenti
+     standard_roles = [
+         ("L", "Libero", "1"),
+@@ -295,19 +301,30 @@ def create_database(db_path: Optional[str] = None):
+         INSERT OR IGNORE INTO roles (code, name, dv_role_code) VALUES (?, ?, ?)
+     """, standard_roles)
+ 
+-    # Seeding utente admin predefinito se assente
+-    cursor.execute("SELECT id FROM users WHERE username = 'admin'")
+-    if not cursor.fetchone():
+-        import bcrypt
+-        admin_pwd_hash = bcrypt.hashpw(b"adminpassword", bcrypt.gensalt()).decode("utf-8")
+-        cursor.execute("""
+-            INSERT INTO users (username, password_hash, email, role, is_active)
+-            VALUES (?, ?, ?, 'ADMIN', 1)
+-        """, ("admin", admin_pwd_hash, "admin@scoutanalyzer.local"))
++    import bcrypt
++
++    cursor.execute("SELECT id, password_hash FROM users WHERE username = 'admin'")
++    admin = cursor.fetchone()
++    nas_mode = os.environ.get("SCOUT_NAS_MODE") == "1"
++    legacy_password = b"adminpassword"
++    rotate_legacy = nas_mode and admin and bcrypt.checkpw(legacy_password, admin[1].encode("utf-8"))
++    if not admin or rotate_legacy:
++        password = os.environ.get("SCOUT_ADMIN_PASSWORD", "").encode("utf-8")
++        if nas_mode and (not 12 <= len(password) <= 72 or password == legacy_password):
++            conn.close()
++            raise RuntimeError("Imposta SCOUT_ADMIN_PASSWORD con una password nuova di 12-72 byte.")
++        admin_pwd_hash = bcrypt.hashpw(password or legacy_password, bcrypt.gensalt()).decode("utf-8")
++        if admin:
++            cursor.execute("UPDATE users SET password_hash = ? WHERE id = ?", (admin_pwd_hash, admin[0]))
++        else:
++            cursor.execute("""
++                INSERT INTO users (username, password_hash, email, role, is_active)
++                VALUES (?, ?, ?, 'ADMIN', 1)
++            """, ("admin", admin_pwd_hash, "admin@scoutanalyzer.local"))
+ 
+     conn.commit()
+     conn.close()
+-    print(f"Database SQLite '{db_path}' inizializzato con successo con lo schema DDL unificato (16 tabelle).")
++    print(f"Database SQLite '{target_db}' inizializzato con successo con lo schema DDL unificato (16 tabelle).")
+ 
+ if __name__ == "__main__":
+     import os
+diff --git a/docker-compose.yml b/docker-compose.yml
+index 933f825..8729d21 100644
+--- a/docker-compose.yml
++++ b/docker-compose.yml
+@@ -1,25 +1,18 @@
+-services:
+-  scoutanalyzer:
+-    build:
+-      context: .
+-      dockerfile: Dockerfile
+-    container_name: scoutanalyzer
+-    restart: unless-stopped
+-    ports:
+-      - "8000:8000"
+-    environment:
+-      - STORAGE_BACKEND=local
+-      - SCOUT_DB_PATH=/app/data/scoutanalyzer.db
+-      - JWT_SECRET_KEY=synology-scoutanalyzer-secret-key-change-me
+-      - S3_ENDPOINT_URL=
+-      - S3_ACCESS_KEY=
+-      - S3_SECRET_KEY=
+-      - S3_BUCKET_NAME=
+-    volumes:
+-      - ./data:/app/data
+-      - ./storage:/app/storage
+-      - ./config:/app/config
+-      - ./src:/app/src
+-      - ./static:/app/static
+-      - ./database:/app/database
+-      - ./web_app.py:/app/web_app.py
++services:
++  scoutanalyzer:
++    build: .
++    container_name: scoutanalyzer
++    restart: unless-stopped
++    ports:
++      - "8000:8000"
++    environment:
++      SCOUT_NAS_MODE: "1"
++      SCOUT_DB_PATH: /app/data/scoutanalyzer.db
++      STORAGE_BACKEND: local
++      STORAGE_DIR: /app/storage/dvw
++      JWT_SECRET: "${JWT_SECRET:?Imposta JWT_SECRET nel file .env}"
++      SCOUT_ADMIN_PASSWORD: "${SCOUT_ADMIN_PASSWORD:-}"
++    volumes:
++      - ./data:/app/data
++      - ./storage:/app/storage
++      - ./config:/app/config
+diff --git a/docs/guida_deploy_synology.md b/docs/guida_deploy_synology.md
+index ad73b44..925b190 100644
+--- a/docs/guida_deploy_synology.md
++++ b/docs/guida_deploy_synology.md
+@@ -1,102 +1,25 @@
+-# Guida Deploy ScoutAnalyzer su Synology NAS (Docker / Container Manager)
+-
+-Questa guida illustra come avviare **ScoutAnalyzer** direttamente sul proprio Synology NAS utilizzando **Container Manager** (DSM 7.2+) o il pacchetto **Docker** (DSM 7.0/7.1 e DSM 6).
+-
+----
+-
+-## 🌟 Vantaggi del Deploy su Synology NAS
+-1. **Zero Cold Start:** Il server è sempre online 24/7. L'apertura della pagina è istantanea (meno di 100 ms).
+-2. **Massima Velocità Database:** Il file SQLite e i file DVW risiedono direttamente sui dischi del NAS, senza alcuna latenza cloud.
+-3. **Controllo e Privacy Totale:** Nessun dato o file di gara transita o risiede su server terzi.
+-
+----
+-
+-## 📁 1. Preparazione delle Cartelle sul NAS (File Station)
+-
+-1. Apri **File Station** sul Synology DSM.
+-2. All'interno della cartella condivisa `docker/` (creata automaticamente all'installazione di Container Manager), crea una cartella denominata `scoutanalyzer`:
+-   ```text
+-   /docker/scoutanalyzer/
+-   ```
+-3. All'interno di `/docker/scoutanalyzer/`, crea le tre cartelle persistenti:
+-   - `/docker/scoutanalyzer/data/` (conterrà il database `scoutanalyzer.db`)
+-   - `/docker/scoutanalyzer/storage/` (conterrà i file `.dvw` caricati)
+-   - `/docker/scoutanalyzer/config/` (conterrà la configurazione e le regole)
+-
+-> **Nota:** Se vuoi trasferire il database con le partite che avevi già in locale, ti basta copiare il file `scoutanalyzer.db` dentro la cartella `/docker/scoutanalyzer/data/`.
+-
+----
+-
+-## 🚀 2. Deploy con Container Manager (DSM 7.2+)
+-
+-Container Manager supporta nativamente i progetti Docker Compose.
+-
+-1. Apri l'applicazione **Container Manager** dal menu principale di DSM.
+-2. Nel menu a sinistra, clicca su **Progetto** (Project), quindi clicca su **Crea** (Create).
+-3. Compila la schermata guidata:
+-   - **Nome progetto:** `scoutanalyzer`
+-   - **Percorso:** seleziona `/docker/scoutanalyzer`
+-   - **Origine:** seleziona *"Crea docker-compose.yml"*
+-4. Incolla il seguente contenuto nell'editor:
+-
+-```yaml
+-services:
+-  scoutanalyzer:
+-    build:
+-      context: .
+-      dockerfile: Dockerfile
+-    container_name: scoutanalyzer
+-    restart: unless-stopped
+-    ports:
+-      - "8000:8000"
+-    environment:
+-      - STORAGE_BACKEND=local
+-      - SCOUT_DB_PATH=/app/data/scoutanalyzer.db
+-      - JWT_SECRET_KEY=synology-scoutanalyzer-secret-key-super-sicura
+-    volumes:
+-      - ./data:/app/data
+-      - ./storage:/app/storage
+-      - ./config:/app/config
+-      - ./src:/app/src
+-      - ./static:/app/static
+-      - ./database:/app/database
+-```
+-
+-5. Clicca su **Avanti**, conferma i passaggi e clicca su **Fine**.
+-6. Container Manager scaricherà l'immagine, compilerà il container e avvierà ScoutAnalyzer.
+-
+----
+-
+-## 🌐 3. Accesso all'Applicazione
+-
+-Una volta che il container è in stato **In esecuzione** (verde):
+-- Apri il browser da qualsiasi computer, tablet o smartphone connesso alla rete Wi-Fi di casa.
+-- Digita l'indirizzo IP del tuo NAS seguito dalla porta `8000`:
+-  ```text
+-  http://192.168.1.XXX:8000
+-  ```
+-  *(Sostituisci `192.168.1.XXX` con l'indirizzo IP locale del tuo Synology NAS)*
+-- Effettua il login con l'utente amministratore standard:
+-  - **Username:** `admin`
+-  - **Password:** `adminpassword`
+-
+----
+-
+-## 🔒 4. Accesso da Fuori Casa (Opzionale e Gratuito)
+-
+-Se desideri accedere a ScoutAnalyzer anche quando sei fuori casa o in palestra senza aprire porte sul router:
+-
+-### Metodo A: Cloudflare Tunnel (Consigliato - Zero Porte Aperte)
+-1. Installa il container `cloudflared` sul Synology (o configura il tunnel dalla dashboard di Cloudflare Zero Trust, gratuito).
+-2. Il tunnel punta a `http://localhost:8000`.
+-3. Ottieni un dominio sicuro (es. `https://scout.tuodominio.it`) con certificato SSL automatico.
+-
+-### Metodo B: Tailscale VPN (Pronto in 2 minuti)
+-1. Installa il pacchetto **Tailscale** dal *Centro Pacchetti* del Synology.
+-2. Installa l'app Tailscale sul tuo laptop/smartphone.
+-3. Potrai aprire ScoutAnalyzer ovunque tu sia digitando l'IP Tailscale del NAS (es. `http://100.x.y.z:8000`).
+-
+----
+-
+-## 🔄 5. Manutenzione e Backup
+-- Per fare il backup di tutto ScoutAnalyzer (gare, database e statistiche), ti basta fare una copia della cartella `/docker/scoutanalyzer/data/` e `/docker/scoutanalyzer/storage/` tramite Hyper Backup di Synology.
++# ScoutAnalyzer su Synology con SQLite
++
++ScoutAnalyzer usa un container applicativo e salva database, file DVW e roster sul NAS.
++
++| Cartella del progetto | Contenuto |
++| --- | --- |
++| `data/` | Database SQLite `scoutanalyzer.db` |
++| `storage/` | File DVW e roster sotto `storage/dvw/` |
++| `config/` | Configurazione e regole di validazione |
++
++## Primo avvio o aggiornamento
++
++1. Copia il progetto sul NAS, ad esempio in `/volume1/docker/scoutanalyzer`. Se stai aggiornando un'installazione esistente, arresta il progetto, salva `data/`, `storage/` e `config/` e conserva queste cartelle durante l'aggiornamento. Per una nuova installazione usa la cartella `config/` inclusa nei sorgenti.
++2. Copia `.env.synology.example` come `.env` nella stessa cartella di `docker-compose.yml`. Imposta `JWT_SECRET` con un valore casuale stabile, ad esempio generato con `openssl rand -hex 32`. Imposta `SCOUT_ADMIN_PASSWORD` con una password nuova, tra 12 e 72 byte, per la prima installazione o per sostituire la password amministrativa predefinita di un'installazione esistente. All'avvio una password amministrativa già personalizzata viene conservata.
++3. In Container Manager apri il progetto nella cartella scelta e usa il `docker-compose.yml` incluso. Se usi la CLI dalla stessa cartella, esegui `docker compose up -d --build`.
++4. Controlla i log di avvio. Apri `http://<IP-del-NAS>:8000` dalla rete di casa e accedi con l'account amministrativo.
++5. Dopo aver verificato l'accesso, puoi rimuovere `SCOUT_ADMIN_PASSWORD` dal file `.env` e ricreare il container. Conserva `JWT_SECRET` per mantenere valide le sessioni dopo un riavvio.
++
++Il progetto monta solo le cartelle di dati e configurazione. Per distribuire modifiche al codice, ricostruisci l'immagine. La sincronizzazione facoltativa dei roster ufficiali resta un download da Volley Network Italia.
++
++## Backup e ripristino
++
++Arresta il container prima di copiare le tre cartelle. Copiale nello stesso backup, ad esempio su un disco USB. Conserva `.env` separatamente con accesso limitato. Il fermo evita scritture a metà copia e mantiene allineati SQLite e i file DVW.
++
++Per provare un ripristino, usa una seconda cartella e una seconda istanza, modificando il nome del container e la porta pubblicata. Ripristina tutte e tre le cartelle prima dell'avvio. Dopo l'accesso, verifica elenco partite, dettaglio e rivalidazione di una partita il cui DVW è nel backup.
+diff --git a/scripts/migrate_sqlite_to_postgres.py b/scripts/migrate_sqlite_to_postgres.py
+index a935e79..47d8c23 100644
+--- a/scripts/migrate_sqlite_to_postgres.py
++++ b/scripts/migrate_sqlite_to_postgres.py
+@@ -160,6 +160,7 @@ CREATE TABLE IF NOT EXISTS validation_logs (
+     line_number INTEGER,
+     raw_code TEXT,
+     parsed_status TEXT,
++    validation_source TEXT NOT NULL DEFAULT 'STATE',
+     error_summary TEXT,
+     validated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+ );
+@@ -215,6 +216,7 @@ def setup_and_seed_postgres():
+                 ALTER TABLE validation_logs ADD COLUMN IF NOT EXISTS line_number INTEGER;
+                 ALTER TABLE validation_logs ADD COLUMN IF NOT EXISTS parsed_status TEXT;
+                 ALTER TABLE validation_logs ADD COLUMN IF NOT EXISTS error_summary TEXT;
++                ALTER TABLE validation_logs ADD COLUMN IF NOT EXISTS validation_source TEXT NOT NULL DEFAULT 'STATE';
+                 ALTER TABLE validation_logs ADD COLUMN IF NOT EXISTS validated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP;
+                 ALTER TABLE matches ADD COLUMN IF NOT EXISTS home_sets_won INTEGER DEFAULT 0;
+                 ALTER TABLE matches ADD COLUMN IF NOT EXISTS away_sets_won INTEGER DEFAULT 0;
+diff --git a/src/api/auth.py b/src/api/auth.py
+index e7f3d3b..5caa0f2 100644
+--- a/src/api/auth.py
++++ b/src/api/auth.py
+@@ -10,6 +10,8 @@ from pydantic import BaseModel
+ from src.db import get_db_connection
+ 
+ JWT_SECRET = os.environ.get("JWT_SECRET", "scoutanalyzer3000-jwt-secret-volleyball-key-2026")
++if os.environ.get("SCOUT_NAS_MODE") == "1" and len(os.environ.get("JWT_SECRET", "")) < 32:
++    raise RuntimeError("Imposta JWT_SECRET con almeno 32 caratteri per il deploy NAS.")
+ JWT_ALGORITHM = "HS256"
+ 
+ oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/login", auto_error=False)
+diff --git a/src/ingestion_manager.py b/src/ingestion_manager.py
+index 92e51cc..d8608a4 100644
+--- a/src/ingestion_manager.py
++++ b/src/ingestion_manager.py
+@@ -49,6 +49,11 @@ class IngestionManager:
+             cursor.execute("SELECT id FROM matches WHERE match_code = ?", (match_code,))
+             match_id = cursor.fetchone()[0]
+ 
++            # Rimuove i dati derivati dalla versione precedente del file.
++            for table in ("events", "actions", "rotations", "validation_logs"):
++                cursor.execute(f"DELETE FROM {table} WHERE match_id = ?", (match_id,))
++            cursor.execute("DELETE FROM match_sets WHERE match_id = ?", (match_id,))
++
+             # 3. Inserimento Set (match_sets)
+             set_id_map = {}
+             for s in parsed_data.get("sets", []):
+@@ -66,24 +71,25 @@ class IngestionManager:
+                 cursor.execute("SELECT id FROM match_sets WHERE match_id = ? AND set_number = ?", (match_id, set_num))
+                 set_id_map[set_num] = cursor.fetchone()[0]
+ 
+-            for fallback_set in range(1, 6):
++            event_sets = {event.get("set_number", 1) for event in parsed_data.get("events", [])}
++            for fallback_set in sorted(event_sets):
+                 if fallback_set not in set_id_map:
+                     cursor.execute("""
+-                        INSERT OR IGNORE INTO match_sets (match_id, set_number) VALUES (?, ?)
++                        INSERT INTO match_sets (match_id, set_number, home_score, away_score)
++                        VALUES (?, ?, NULL, NULL)
+                     """, (match_id, fallback_set))
+                     cursor.execute("SELECT id FROM match_sets WHERE match_id = ? AND set_number = ?", (match_id, fallback_set))
+                     set_id_map[fallback_set] = cursor.fetchone()[0]
+ 
+             # 4. Inserimento Eventi Play-by-Play (events)
+             events_data = parsed_data.get("events", [])
+-            cursor.execute("DELETE FROM events WHERE match_id = ?", (match_id,))
+ 
+             events_to_insert = []
+             syntax_errors = []
+ 
+             for ev in events_data:
+                 set_num = ev.get("set_number", 1)
+-                set_id = set_id_map.get(set_num, set_id_map.get(1))
++                set_id = set_id_map[set_num]
+                 team_code = ev.get("team_code", "*")
+                 shirt_number = ev.get("shirt_number")
+ 
+@@ -158,8 +164,8 @@ class IngestionManager:
+             # Persistiamo gli eventuali log di errore sintattico
+             if syntax_errors:
+                 cursor.executemany("""
+-                    INSERT INTO validation_logs (match_id, file_name, line_number, raw_code, parsed_status, error_summary)
+-                    VALUES (?, ?, ?, ?, ?, ?)
++                    INSERT INTO validation_logs (match_id, file_name, line_number, raw_code, parsed_status, error_summary, validation_source)
++                    VALUES (?, ?, ?, ?, ?, ?, 'SYNTAX')
+                 """, syntax_errors)
+ 
+             from src.db import refresh_match_summary_metrics
+diff --git a/src/state_engine.py b/src/state_engine.py
+index e5e91a3..b2a76ee 100644
+--- a/src/state_engine.py
++++ b/src/state_engine.py
+@@ -55,7 +55,7 @@ class MatchStateEngine:
+             cursor.execute("DELETE FROM actions WHERE match_id = ?", (self.match_id,))
+             cursor.execute("DELETE FROM rotations WHERE match_id = ?", (self.match_id,))
+             # Rimuoviamo solo i log semantici precedenti lasciando intatti i log sintattici generati dal parser
+-            cursor.execute("DELETE FROM validation_logs WHERE match_id = ? AND parsed_status != 'SINTASSI'", (self.match_id,))
++            cursor.execute("DELETE FROM validation_logs WHERE match_id = ? AND validation_source != 'SYNTAX'", (self.match_id,))
+ 
+             cursor.execute("SELECT home_team_id, away_team_id FROM matches WHERE id = ?", (self.match_id,))
+             m_team_row = cursor.fetchone()
+@@ -477,7 +477,7 @@ class MatchStateEngine:
+             INSERT INTO validation_logs (match_id, file_name, line_number, raw_code, parsed_status, error_summary)
+             VALUES (?, ?, ?, ?, 'ERROR', ?)
+         """, (self.match_id, self.match_code, ev_idx, code, err_msg))
+-        cursor.execute("UPDATE events SET is_valid = 0, error_note = ? WHERE id = ?", (err_msg, ev_id))
++        cursor.execute("UPDATE events SET is_valid = FALSE, error_note = ? WHERE id = ?", (err_msg, ev_id))
+ 
+     def _is_permitted_terminal_followup(self, terminal_event: Dict[str, Any], skill: str, evaluation: str, team_code: str) -> bool:
+         t_skill = terminal_event.get("skill")
+diff --git a/tests/test_ingestion_manager.py b/tests/test_ingestion_manager.py
+index ac0b39d..c65bea5 100644
+--- a/tests/test_ingestion_manager.py
++++ b/tests/test_ingestion_manager.py
+@@ -33,3 +33,40 @@ def test_ingest_native_lineups(tmp_path):
+     row = c.fetchone()
+     assert row == (18, 9, 2, 1, 398)
+     conn.close()
++
++
++def test_reimport_replaces_removed_sets_and_preserves_current_syntax_logs(tmp_path):
++    from src.state_engine import MatchStateEngine
++
++    db_file = str(tmp_path / "reimport.db")
++    create_database(db_file)
++    ingester = IngestionManager()
++    ingester.db_path = db_file
++    parsed = {
++        "match_info": {"match_code": "REIMPORT"},
++        "sets": [
++            {"set_number": 1, "home_score": 25, "away_score": 20},
++            {"set_number": 2, "home_score": 20, "away_score": 25},
++        ],
++        "events": [
++            {"event_index": 1, "set_number": 1, "is_valid": 0, "error_note": "Vecchio"},
++        ],
++    }
++    match_id = ingester.ingest_dvw(parsed)["match_id"]
++
++    parsed["sets"].pop()
++    parsed["events"][0]["error_note"] = "Corrente"
++    assert ingester.ingest_dvw(parsed)["match_id"] == match_id
++    engine = MatchStateEngine(match_id)
++    engine.db_path = db_file
++    engine.process_match()
++
++    with sqlite3.connect(db_file) as conn:
++        assert conn.execute(
++            "SELECT final_score, set_scores, sets_count, logs_count FROM matches WHERE id = ?",
++            (match_id,),
++        ).fetchone() == ("1 - 0", "25-20", 1, 1)
++        assert conn.execute(
++            "SELECT parsed_status, validation_source, error_summary FROM validation_logs WHERE match_id = ?",
++            (match_id,),
++        ).fetchall() == [("ERROR", "SYNTAX", "Corrente")]
+diff --git a/web_app.py b/web_app.py
+index a0385e9..788ea70 100644
+--- a/web_app.py
++++ b/web_app.py
+@@ -11,6 +11,18 @@ from src.api.admin_routes import admin_router
+ 
+ @asynccontextmanager
+ async def lifespan(app: FastAPI):
++    if os.environ.get("SCOUT_NAS_MODE") == "1":
++        from database.setup_db import create_database
++        from src.db import get_database_url
++        from src.storage_manager import StorageManager
++
++        if get_database_url() or os.environ.get("STORAGE_BACKEND", "local") != "local":
++            raise RuntimeError("Il deploy NAS richiede SQLite e storage locale.")
++        StorageManager()
++        create_database()
++        yield
++        return
++
+     try:
+         from src.db import get_database_url
+         if not get_database_url():
