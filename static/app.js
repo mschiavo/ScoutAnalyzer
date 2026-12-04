@@ -234,7 +234,12 @@ function updateUserInterfaceForRole() {
   const roleLabel = role === "SUPER_SCOUT" ? "SUPER SCOUT" : role;
   userDisplay.textContent = `${state.currentUser.username} (${roleLabel})`;
   const adminDropdown = document.getElementById("admin-dropdown-wrapper");
+  const alignmentButton = document.getElementById("btn-open-timecode-alignment");
+  const canAlignTimecodes = role === "ADMIN" || role === "SUPER_SCOUT";
   const canUpload = role === "ADMIN" || role === "SUPER_SCOUT";
+  document.querySelectorAll("#admin-dropdown-menu .dropdown-item:not(#btn-open-timecode-alignment)")
+    .forEach(item => { item.style.display = role === "ADMIN" ? "" : "none"; });
+  alignmentButton.style.display = canAlignTimecodes ? "" : "none";
 
   if (role === "ADMIN") {
     adminNavGroup.style.display = "flex";
@@ -243,7 +248,7 @@ function updateUserInterfaceForRole() {
     btnQuickDeleteMatch.style.display = state.currentMatchId ? "inline-block" : "none";
   } else if (role === "SUPER_SCOUT") {
     adminNavGroup.style.display = "flex";
-    adminDropdown.style.display = "none";
+    adminDropdown.style.display = "";
     btnOpenAuditModal.style.display = "";
     btnQuickDeleteMatch.style.display = "none";
   } else {
@@ -340,6 +345,20 @@ function setupEventListeners() {
   }
 
   document.getElementById("btn-open-rosters").addEventListener("click", () => switchView("admin-rosters"));
+  document.getElementById("btn-open-timecode-alignment").addEventListener("click", openTimecodeAlignment);
+  document.getElementById("btn-alignment-back").addEventListener("click", () => switchView("dashboard"));
+  document.getElementById("btn-alignment-analyze").addEventListener("click", loadTimecodeAlignmentPreview);
+  document.getElementById("btn-alignment-apply").addEventListener("click", applyTimecodeAlignment);
+  document.getElementById("btn-alignment-download").addEventListener("click", downloadAlignedDvw);
+  document.getElementById("alignment-settings-form").addEventListener("submit", saveTimecodeAlignmentSettings);
+  document.getElementById("alignment-match-select").addEventListener("change", () => {
+    document.getElementById("alignment-events-tbody").innerHTML = '<tr><td colspan="6" class="empty-state">Premi Analizza per caricare i codici.</td></tr>';
+    document.getElementById("alignment-count-label").textContent = "";
+    document.getElementById("alignment-source-label").textContent = "";
+    document.getElementById("alignment-status").textContent = "";
+    document.getElementById("btn-alignment-apply").disabled = true;
+    document.getElementById("btn-alignment-download").hidden = true;
+  });
   document.getElementById("btn-open-teams").addEventListener("click", openTeamManagement);
   document.getElementById("btn-roster-teams").addEventListener("click", openTeamManagement);
   document.getElementById("btn-close-teams").addEventListener("click", () => document.getElementById("admin-teams-modal").classList.remove("open"));
@@ -1829,9 +1848,168 @@ async function loadAdminLogins() {
   }
 }
 
+async function openTimecodeAlignment() {
+  if (!state.currentUser || !["ADMIN", "SUPER_SCOUT"].includes(state.currentUser.role)) return;
+  document.querySelector(".alignment-settings").hidden = state.currentUser.role !== "ADMIN";
+  const select = document.getElementById("alignment-match-select");
+  document.getElementById("alignment-source-label").textContent = "";
+  document.getElementById("alignment-status").textContent = "";
+  document.getElementById("alignment-events-tbody").innerHTML = '<tr><td colspan="6" class="empty-state">Seleziona una gara e premi Analizza.</td></tr>';
+  document.getElementById("btn-alignment-apply").disabled = true;
+  document.getElementById("btn-alignment-download").hidden = true;
+  select.replaceChildren();
+  state.matches.forEach(match => {
+    const option = new Option(`${match.home_name || match.home_code || "Casa"} - ${match.away_name || match.away_code || "Ospite"} · ${match.match_code}`, String(match.id));
+    select.add(option);
+  });
+  if (state.currentMatchId && state.matches.some(match => String(match.id) === String(state.currentMatchId))) {
+    select.value = String(state.currentMatchId);
+  }
+  switchView("timecode-alignment");
+  await loadTimecodeAlignmentSettings();
+  if (select.value) await loadTimecodeAlignmentPreview();
+}
+
+async function loadTimecodeAlignmentSettings() {
+  const status = document.getElementById("alignment-status");
+  try {
+    const response = await authFetch("/api/timecode-alignment/settings");
+    const settings = await response.json();
+    if (!response.ok) throw new Error(settings.detail || "Impossibile leggere le regole.");
+    document.getElementById("alignment-rule-serve").checked = settings.serve_reception_set_enabled;
+    document.getElementById("alignment-rule-set-attack").checked = settings.set_attack_block_defense_enabled;
+  } catch (error) {
+    status.textContent = error.message;
+  }
+}
+
+async function saveTimecodeAlignmentSettings(event) {
+  event.preventDefault();
+  const status = document.getElementById("alignment-status");
+  const settings = {
+    serve_reception_set_enabled: document.getElementById("alignment-rule-serve").checked,
+    set_attack_block_defense_enabled: document.getElementById("alignment-rule-set-attack").checked,
+  };
+  try {
+    const response = await authFetch("/api/timecode-alignment/settings", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(settings),
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.detail || "Salvataggio delle regole non riuscito.");
+    status.textContent = "Regole salvate. Rianalizzo la gara con le nuove impostazioni.";
+    if (document.getElementById("alignment-match-select").value) await loadTimecodeAlignmentPreview();
+  } catch (error) {
+    status.textContent = error.message;
+  }
+}
+
+async function loadTimecodeAlignmentPreview() {
+  const matchId = document.getElementById("alignment-match-select").value;
+  const status = document.getElementById("alignment-status");
+  const tbody = document.getElementById("alignment-events-tbody");
+  if (!matchId) {
+    document.getElementById("alignment-source-label").textContent = "";
+    status.textContent = "Non ci sono gare importate disponibili per questo account.";
+    return;
+  }
+  document.getElementById("alignment-source-label").textContent = "";
+  status.textContent = "Analisi dei codici in corso…";
+  document.getElementById("btn-alignment-analyze").disabled = true;
+  document.getElementById("btn-alignment-apply").disabled = true;
+  try {
+    const response = await authFetch(`/api/matches/${matchId}/timecode-alignment`);
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.detail || "Analisi non riuscita.");
+    renderTimecodeAlignment(data);
+    document.getElementById("alignment-source-label").textContent = `File sorgente: ${data.source_filename} · Gara: ${data.match_code}`;
+    document.getElementById("btn-alignment-download").hidden = !data.has_aligned_file;
+    document.getElementById("btn-alignment-apply").disabled = false;
+    const changedCount = data.rows.filter(row => row.changed).length;
+    status.textContent = changedCount
+      ? `Trovati ${changedCount} timecode da modificare. Controlla l’anteprima prima di applicare.`
+      : "Nessun timecode da modificare con le regole attive. Puoi comunque generare una copia invariata.";
+  } catch (error) {
+    tbody.innerHTML = `<tr><td colspan="6" class="empty-state">${escapeHtml(error.message)}</td></tr>`;
+    status.textContent = error.message;
+  } finally {
+    document.getElementById("btn-alignment-analyze").disabled = false;
+  }
+}
+
+function renderTimecodeAlignment(data) {
+  const tbody = document.getElementById("alignment-events-tbody");
+  const rows = data.rows || [];
+  document.getElementById("alignment-count-label").textContent = `${rows.length} codici · ${rows.filter(row => row.changed).length} timecode da modificare`;
+  tbody.replaceChildren();
+  if (!rows.length) {
+    tbody.innerHTML = '<tr><td colspan="6" class="empty-state">Il file non contiene codici scout.</td></tr>';
+    return;
+  }
+  rows.forEach(row => {
+    const tr = document.createElement("tr");
+    if (row.changed) tr.classList.add("alignment-changed-row");
+    const team = row.team_code === "*" ? "Casa" : row.team_code === "a" ? "Ospite" : "-";
+    tr.innerHTML = `
+      <td>${row.event_index}</td>
+      <td>${row.set_number ?? "-"}</td>
+      <td>${team}${row.shirt_number === null ? "" : ` · #${row.shirt_number}`}</td>
+      <td><code>${escapeHtml(row.extended_code || "-")}</code></td>
+      <td class="alignment-time-original">${formatVideoTime(row.original_timecode)}</td>
+      <td class="alignment-time-new">${formatVideoTime(row.new_timecode)}${row.changed ? ' <span class="alignment-change-marker" aria-label="Timecode modificato">●</span>' : ""}</td>
+    `;
+    tbody.appendChild(tr);
+  });
+}
+
+async function applyTimecodeAlignment() {
+  const matchId = document.getElementById("alignment-match-select").value;
+  if (!matchId) return;
+  const status = document.getElementById("alignment-status");
+  const applyButton = document.getElementById("btn-alignment-apply");
+  applyButton.disabled = true;
+  status.textContent = "Salvo i timecode e genero la copia DVW…";
+  try {
+    const response = await authFetch(`/api/matches/${matchId}/timecode-alignment`, { method: "POST" });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.detail || "Creazione del file allineato non riuscita.");
+    const successMessage = `Allineamento applicato: ${result.updated_events} timecode aggiornati. File creato: ${result.aligned_filename}`;
+    document.getElementById("btn-alignment-download").hidden = false;
+    await loadTimecodeAlignmentPreview();
+    status.textContent = successMessage;
+    if (String(state.currentMatchId) === String(matchId)) await selectMatch(Number(matchId));
+  } catch (error) {
+    status.textContent = error.message;
+    applyButton.disabled = false;
+  }
+}
+
+async function downloadAlignedDvw() {
+  const matchId = document.getElementById("alignment-match-select").value;
+  if (!matchId) return;
+  const response = await authFetch(`/api/matches/${matchId}/timecode-alignment/download`);
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({}));
+    document.getElementById("alignment-status").textContent = error.detail || "Download non riuscito.";
+    return;
+  }
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  const disposition = response.headers.get("Content-Disposition") || "";
+  const encodedName = disposition.match(/filename\*=UTF-8''([^;]+)/i);
+  link.download = encodedName ? decodeURIComponent(encodedName[1]) : "gara_allineata.dvw";
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 // --- VIEW SWITCHING (SPA) ---
 function switchView(viewName) {
-  const views = ["dashboard", "admin-matches", "admin-rosters", "admin-roster-detail"];
+  const views = ["dashboard", "admin-matches", "admin-rosters", "admin-roster-detail", "timecode-alignment"];
   const selected = views.includes(viewName) ? viewName : "dashboard";
   for (const view of views) {
     document.getElementById(`view-${view}`).style.display = view === selected ? "flex" : "none";

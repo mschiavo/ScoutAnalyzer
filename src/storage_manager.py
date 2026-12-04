@@ -162,6 +162,43 @@ class StorageManager:
 
         raise FileNotFoundError(f"File DVW non trovato nello storage: {relative_path}")
 
+    def _aligned_key(self, source_path: str) -> str:
+        normalized = os.path.normpath(str(source_path).replace("\\", "/")).replace("\\", "/")
+        if normalized.startswith("../") or normalized == ".." or os.path.isabs(normalized):
+            raise ValueError("Percorso sorgente DVW non valido")
+        directory, filename = os.path.split(normalized)
+        stem, extension = os.path.splitext(filename)
+        aligned_name = f"{stem}_allineato{extension or '.dvw'}"
+        return "/".join(part for part in (directory, aligned_name) if part)
+
+    def save_aligned_dvw(self, source_path: str, file_bytes: bytes) -> str:
+        """Salva una copia allineata in uno storage parallelo agli import."""
+        key = self._aligned_key(source_path)
+        local_base = os.environ.get("ALIGNMENT_STORAGE_DIR", f"{self.base_dir}_aligned")
+        full_path = os.path.join(local_base, *key.split("/"))
+        os.makedirs(os.path.dirname(full_path), exist_ok=True)
+        with open(full_path, "wb") as stream:
+            stream.write(file_bytes)
+        if self.backend == "s3" and self.s3_client:
+            self._upload_s3(file_bytes, f"aligned/{key}")
+        return key
+
+    def get_aligned_dvw_bytes(self, source_path: str) -> bytes:
+        """Recupera la copia allineata associata al file sorgente."""
+        key = self._aligned_key(source_path)
+        local_base = os.environ.get("ALIGNMENT_STORAGE_DIR", f"{self.base_dir}_aligned")
+        full_path = os.path.join(local_base, *key.split("/"))
+        if os.path.exists(full_path):
+            with open(full_path, "rb") as stream:
+                return stream.read()
+        if self.backend == "s3" and self.s3_client:
+            data = self._download_s3(f"aligned/{key}")
+            os.makedirs(os.path.dirname(full_path), exist_ok=True)
+            with open(full_path, "wb") as stream:
+                stream.write(data)
+            return data
+        raise FileNotFoundError("Non è ancora stato generato un DVW allineato per questa gara.")
+
     def get_dvw_local_path(self, relative_path: str) -> str:
         """Restituisce il path locale sul filesystem del file DVW."""
         full_path = os.path.join(self.base_dir, relative_path)

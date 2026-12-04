@@ -190,7 +190,7 @@ class DVWParser:
         home_setter_pos = int(parts[9]) if len(parts) > 9 and parts[9].isdigit() else None
         away_setter_pos = int(parts[10]) if len(parts) > 10 and parts[10].isdigit() else None
         video_file_number = int(parts[11]) if len(parts) > 11 and parts[11].isdigit() else None
-        video_frame = int(parts[12]) if len(parts) > 12 and parts[12].isdigit() else None
+        video_frame = int(parts[12].strip()) if len(parts) > 12 and parts[12].strip().isdigit() else None
         scout_entry_time = parts[7].strip() if len(parts) > 7 and parts[7].strip() else None
 
         home_lineup = None
@@ -345,6 +345,9 @@ class DVWParser:
         m = re.match(r"^([*aA])(\d{1,2})([SRABDEFBsrabdefb])([A-Za-z0-9 ]?)([#\+!\-/\=])(.*)$", code)
         if m:
             shirt_number = int(m.group(2))
+            # Il fondamentale è il carattere subito dopo la maglia: in *01ET+~~F
+            # è E (alzata). La F nell'estensione indica Front, direzione posto 4;
+            # non va confusa con il fondamentale F (freeball).
             skill = m.group(3).upper()
             skill_type = m.group(4).strip() if m.group(4) and m.group(4).strip() else None
             evaluation = m.group(5)

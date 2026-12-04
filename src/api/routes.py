@@ -4,8 +4,12 @@ import logging
 import json
 import sqlite3
 import re
+import tempfile
 from typing import Dict, Any, List, Literal, Optional
 from fastapi import APIRouter, HTTPException, Query, Body, File, UploadFile, Depends, Request, Form
+from fastapi.responses import StreamingResponse
+from urllib.parse import quote
+import io
 from pydantic import BaseModel
 
 from src.dvw_parser import DVWParser
@@ -14,11 +18,12 @@ from src.state_engine import MatchStateEngine
 from src.roster_manager import RosterManager
 from src.api.auth import (User, get_current_user, require_admin, require_upload_access,
                           load_user_access_scope, verify_password, create_access_token)
+from src.timecode_alignment import DEFAULT_ALIGNMENT_SETTINGS, analyze_alignment, rewrite_dvw_timecodes
 
 router = APIRouter(prefix="/api", tags=["ScoutAnalyzer API"])
 logger = logging.getLogger(__name__)
 
-from src.db import get_db_connection, get_sqlite_path as get_db_path, scout_filename_metadata
+from src.db import DEFAULT_CONFIG_PATH, get_db_connection, get_sqlite_path as get_db_path, scout_filename_metadata
 
 class LoginRequest(BaseModel):
     username: str
@@ -38,6 +43,10 @@ class AuditFileRequest(BaseModel):
 class RosterSyncRequest(BaseModel):
     team_code: Optional[str] = None
     download: bool = False
+
+class TimecodeAlignmentSettings(BaseModel):
+    serve_reception_set_enabled: bool = True
+    set_attack_block_defense_enabled: bool = True
 
 def verify_match_access(match_id: int, current_user: User = Depends(get_current_user)) -> User:
     if current_user.role == "ADMIN":
@@ -60,6 +69,12 @@ def verify_match_access(match_id: int, current_user: User = Depends(get_current_
             detail="Accesso negato: non sei autorizzato a consultare i dati di questa partita."
         )
     return current_user
+
+
+def verify_timecode_alignment_access(match_id: int, current_user: User = Depends(get_current_user)) -> User:
+    if current_user.role not in ("ADMIN", "SUPER_SCOUT"):
+        raise HTTPException(status_code=403, detail="Allineamento riservato ad ADMIN e SUPER SCOUT.")
+    return verify_match_access(match_id, current_user)
 
 @router.post("/auth/login")
 def login(payload: LoginRequest, request: Request):
@@ -348,6 +363,167 @@ def get_match_events(
 
     conn.close()
     return events
+
+
+def _timecode_alignment_settings() -> Dict[str, bool]:
+    settings = dict(DEFAULT_ALIGNMENT_SETTINGS)
+    try:
+        with open(DEFAULT_CONFIG_PATH, "r", encoding="utf-8") as stream:
+            config = json.load(stream)
+        settings.update({key: bool(value) for key, value in config.get("timecode_alignment", {}).items()
+                         if key in DEFAULT_ALIGNMENT_SETTINGS})
+    except (OSError, ValueError, TypeError):
+        pass
+    return settings
+
+
+def _save_timecode_alignment_settings(settings: TimecodeAlignmentSettings) -> Dict[str, bool]:
+    path = DEFAULT_CONFIG_PATH
+    try:
+        with open(path, "r", encoding="utf-8") as stream:
+            config = json.load(stream)
+    except (OSError, ValueError):
+        config = {}
+    normalized = settings.model_dump()
+    config["timecode_alignment"] = normalized
+    temporary_path = None
+    try:
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=os.path.dirname(path) or ".",
+                                         prefix=".config-", suffix=".tmp", delete=False) as stream:
+            temporary_path = stream.name
+            json.dump(config, stream, indent=2, ensure_ascii=False)
+            stream.write("\n")
+        os.replace(temporary_path, path)
+    except Exception:
+        if temporary_path and os.path.exists(temporary_path):
+            os.remove(temporary_path)
+        raise
+    return normalized
+
+
+def _get_match_dvw_source(match_id: int) -> tuple[str, str]:
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute("SELECT COALESCE(source_match_code, match_code) AS match_code, storage_path FROM matches WHERE id = ?", (match_id,))
+    match = cursor.fetchone()
+    conn.close()
+    if not match:
+        raise HTTPException(status_code=404, detail="Gara importata non trovata.")
+    if not match["storage_path"]:
+        raise HTTPException(status_code=404, detail="Il file DVW sorgente non è disponibile per questa gara.")
+    return match["match_code"], match["storage_path"]
+
+
+def _load_match_alignment(match_id: int) -> tuple[str, str, bytes, Dict[str, Any]]:
+    match_code, source_path = _get_match_dvw_source(match_id)
+    from src.storage_manager import StorageManager
+    try:
+        source_bytes = StorageManager().get_dvw_bytes(source_path)
+    except FileNotFoundError as error:
+        raise HTTPException(status_code=404, detail="File DVW sorgente non trovato nello storage.") from error
+    analysis = analyze_alignment(source_bytes, _timecode_alignment_settings())
+    return match_code, source_path, source_bytes, analysis
+
+
+@router.get("/timecode-alignment/settings")
+def get_timecode_alignment_settings(current_user: User = Depends(get_current_user)):
+    if current_user.role not in ("ADMIN", "SUPER_SCOUT"):
+        raise HTTPException(status_code=403, detail="Impostazioni riservate ad ADMIN e SUPER SCOUT.")
+    return _timecode_alignment_settings()
+
+
+@router.put("/timecode-alignment/settings")
+def update_timecode_alignment_settings(
+    settings: TimecodeAlignmentSettings,
+    current_user: User = Depends(get_current_user),
+):
+    if current_user.role != "ADMIN":
+        raise HTTPException(status_code=403, detail="Solo ADMIN può modificare le regole globali di allineamento.")
+    return _save_timecode_alignment_settings(settings)
+
+
+@router.get("/matches/{match_id}/timecode-alignment")
+def preview_timecode_alignment(
+    match_id: int,
+    current_user: User = Depends(verify_timecode_alignment_access),
+):
+    match_code, source_path, source_bytes, analysis = _load_match_alignment(match_id)
+    from src.storage_manager import StorageManager
+    storage = StorageManager()
+    expected_output = rewrite_dvw_timecodes(source_bytes, analysis["changed_timecodes"])
+    try:
+        stored_output = storage.get_aligned_dvw_bytes(source_path)
+        output_exists = stored_output == expected_output
+    except FileNotFoundError:
+        output_exists = False
+    return {
+        "match_id": match_id,
+        "match_code": match_code,
+        "source_filename": os.path.basename(source_path),
+        "rows": analysis["rows"],
+        "has_aligned_file": output_exists,
+    }
+
+
+@router.post("/matches/{match_id}/timecode-alignment")
+def apply_timecode_alignment(
+    match_id: int,
+    current_user: User = Depends(verify_timecode_alignment_access),
+):
+    _, source_path, source_bytes, analysis = _load_match_alignment(match_id)
+    from src.storage_manager import StorageManager
+    storage = StorageManager()
+    aligned_bytes = rewrite_dvw_timecodes(source_bytes, analysis["changed_timecodes"])
+    output_key = storage.save_aligned_dvw(source_path, aligned_bytes)
+
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute("SELECT event_index, video_frame FROM events WHERE match_id = ?", (match_id,))
+    current_frames = {int(row["event_index"]): row["video_frame"] for row in cursor.fetchall()}
+    if set(current_frames) != set(analysis["new_timecodes"]):
+        conn.close()
+        raise HTTPException(status_code=409, detail="Gli eventi nel database non corrispondono al file DVW sorgente; nessuna modifica applicata.")
+    updates = [
+        (video_frame, match_id, event_index)
+        for event_index, video_frame in analysis["new_timecodes"].items()
+        if event_index in current_frames and current_frames[event_index] != video_frame
+    ]
+    if updates:
+        cursor.executemany("UPDATE events SET video_frame = ? WHERE match_id = ? AND event_index = ?", updates)
+    updated = len(updates)
+    conn.commit()
+    conn.close()
+    try:
+        storage.backup_database_to_storage()
+    except Exception:
+        logger.warning("Backup database non riuscito dopo l'allineamento timecode della gara %s", match_id, exc_info=True)
+
+    return {
+        "status": "SUCCESS",
+        "updated_events": updated,
+        "aligned_filename": os.path.basename(output_key),
+        "download_url": f"/api/matches/{match_id}/timecode-alignment/download",
+    }
+
+
+@router.get("/matches/{match_id}/timecode-alignment/download")
+def download_aligned_dvw(
+    match_id: int,
+    current_user: User = Depends(verify_timecode_alignment_access),
+):
+    _, source_path, source_bytes, analysis = _load_match_alignment(match_id)
+    from src.storage_manager import StorageManager
+    try:
+        content = StorageManager().get_aligned_dvw_bytes(source_path)
+    except FileNotFoundError as error:
+        raise HTTPException(status_code=404, detail="Il file DVW allineato non è ancora stato generato.") from error
+    if content != rewrite_dvw_timecodes(source_bytes, analysis["changed_timecodes"]):
+        raise HTTPException(status_code=409, detail="Le regole o la gara sono cambiate. Rigenera il DVW allineato.")
+    original_name = os.path.basename(source_path)
+    stem, extension = os.path.splitext(original_name)
+    filename = f"{stem}_allineato{extension or '.dvw'}"
+    headers = {"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}"}
+    return StreamingResponse(io.BytesIO(content), media_type="application/octet-stream", headers=headers)
 
 @router.get("/matches/{match_id}/logs")
 def get_match_logs(match_id: int, current_user: User = Depends(verify_match_access)):

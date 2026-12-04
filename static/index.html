@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>ScoutAnalyzer 3000 - Volleyball Scout & Lineup Auditor</title>
-  <link rel="stylesheet" href="/static/style.css?v=3000.17">
+  <link rel="stylesheet" href="/static/style.css?v=3000.18">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🏐</text></svg>">
 </head>
 <body>
@@ -62,6 +62,7 @@
               <button class="dropdown-item" id="btn-open-logins-modal"><svg class="dropdown-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4h11a1 1 0 0 1 1 1v15H5V7zM8 4v4H4M9 12h7M9 16h7"/></svg><span>Log Accessi IP</span></button>
               <button class="dropdown-item" id="btn-open-rosters"><svg class="dropdown-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5h9l4 4V21H6zM15 3.5V8h4M9 12h7M9 16h7"/><path d="M3 6v16h14"/></svg><span>Gestione Roster</span></button>
               <button class="dropdown-item" id="btn-open-teams"><svg class="dropdown-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 8 3v5c0 5-3.4 8.3-8 10-4.6-1.7-8-5-8-10V6z"/><path d="M8.5 10a2 2 0 1 0 4 0 2 2 0 0 0-4 0ZM7 16c.7-1.6 1.8-2.4 3.5-2.4s2.8.8 3.5 2.4M15.5 10.5h2"/></svg><span>Gestione Squadre</span></button>
+              <button class="dropdown-item" id="btn-open-timecode-alignment"><svg class="dropdown-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2M4.5 5.5l2 2M19.5 5.5l-2 2"/></svg><span>Allineamento</span></button>
             </div>
           </div>
 
@@ -296,6 +297,53 @@
       </section>
     </main>
     </div> <!-- /view-dashboard -->
+
+    <div id="view-timecode-alignment" class="app-view alignment-view" style="display: none;">
+      <section class="admin-view-header">
+        <div class="admin-view-title-block">
+          <h2>⏱️ Allineamento timecode</h2>
+          <p class="admin-view-subtitle">Analizza le sequenze del file importato e crea una copia DVW con i timecode unificati.</p>
+        </div>
+        <div class="admin-view-actions">
+          <button id="btn-alignment-back" class="btn btn-secondary">⬅️ Torna alla Dashboard</button>
+        </div>
+      </section>
+
+      <section class="alignment-controls panel">
+        <div class="alignment-match-picker">
+          <label for="alignment-match-select">Gara importata</label>
+          <select id="alignment-match-select"></select>
+          <button id="btn-alignment-analyze" class="btn btn-primary">Analizza</button>
+          <button id="btn-alignment-apply" class="btn btn-outline-primary" disabled>Applica e genera DVW</button>
+          <button id="btn-alignment-download" class="btn btn-secondary" hidden>Scarica DVW allineato</button>
+        </div>
+        <p id="alignment-source-label" class="alignment-source-label"></p>
+        <p id="alignment-status" role="status" class="alignment-status"></p>
+      </section>
+
+      <details class="alignment-settings panel">
+        <summary>Regole configurabili</summary>
+        <form id="alignment-settings-form" class="alignment-settings-form">
+          <label><input id="alignment-rule-serve" type="checkbox" /> Allinea battuta, ricezione e prima alzata consecutive</label>
+          <label><input id="alignment-rule-set-attack" type="checkbox" /> Allinea alzata, attacco e muro/difesa consecutivi</label>
+          <button type="submit" class="btn btn-secondary btn-sm">Salva regole</button>
+        </form>
+      </details>
+
+      <section class="admin-matches-full-container alignment-table-container">
+        <div class="alignment-table-heading">
+          <h3>Codici della gara</h3>
+          <span id="alignment-count-label">Analizza una gara per vedere i codici e i timecode proposti.</span>
+        </div>
+        <p class="alignment-legend"><span class="alignment-legend-swatch changed"></span> timecode modificato</p>
+        <div class="table-wrapper-full">
+          <table class="simple-table alignment-table">
+            <thead><tr><th>#</th><th>Set</th><th>Squadra</th><th>Codice</th><th>Timecode originale</th><th>Nuovo timecode</th></tr></thead>
+            <tbody id="alignment-events-tbody"><tr><td colspan="6" class="empty-state">Seleziona una gara e premi Analizza.</td></tr></tbody>
+          </table>
+        </div>
+      </section>
+    </div>
 
     <!-- VISTA 2: GESTIONE GARE (ADMIN ONLY, PAGINA INTERA TABELLARE) -->
     <div id="view-admin-matches" class="app-view" style="display: none;">
@@ -756,7 +804,7 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=3000.23"></script>
+  <script src="/static/app.js?v=3000.24"></script>
 </body>
 </html>
 
