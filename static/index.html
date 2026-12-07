@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>ScoutAnalyzer 3000 - Volleyball Scout & Lineup Auditor</title>
-  <link rel="stylesheet" href="/static/style.css?v=3000.18">
+  <link rel="stylesheet" href="/static/style.css?v=3000.19">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🏐</text></svg>">
 </head>
 <body>
@@ -359,15 +359,41 @@
         </div>
       </section>
 
+      <section class="admin-matches-filters" aria-label="Filtri gare">
+        <label>Giornata
+          <select id="filter-match-round"><option value="all">Tutte</option></select>
+        </label>
+        <label>Squadra
+          <select id="filter-match-team"><option value="all">Tutte</option></select>
+        </label>
+        <label>Categoria
+          <select id="filter-match-category"><option value="all">Tutte</option></select>
+        </label>
+        <label>Girone
+          <select id="filter-match-group"><option value="all">Tutti</option></select>
+        </label>
+        <label>Anomalie
+          <select id="filter-match-anomalies">
+            <option value="all">Tutte</option>
+            <option value="with">Con anomalie</option>
+            <option value="without">Senza anomalie</option>
+          </select>
+        </label>
+        <button id="btn-reset-match-filters" class="btn btn-secondary btn-sm" type="button">Azzera filtri</button>
+        <span id="admin-matches-filter-count" class="admin-matches-filter-count"></span>
+      </section>
+
       <section class="admin-matches-full-container">
         <div class="table-wrapper-full">
           <table class="simple-table admin-matches-table" id="admin-matches-full-table">
             <thead>
               <tr>
-                <th>Nome File / Gara</th>
-                <th>Scout</th>
+                <th>Giornata</th>
+                <th>Categoria</th>
+                <th>Girone</th>
                 <th>Squadra Casa</th>
                 <th>Squadra Ospite</th>
+                <th>Scout</th>
                 <th style="text-align: center;">Risultato</th>
                 <th>Parziali Set</th>
                 <th style="text-align: center;">Eventi</th>
@@ -376,7 +402,7 @@
               </tr>
             </thead>
             <tbody id="admin-matches-full-tbody">
-              <tr><td colspan="9" class="empty-state">Caricamento partite...</td></tr>
+              <tr><td colspan="11" class="empty-state">Caricamento partite...</td></tr>
             </tbody>
           </table>
         </div>
