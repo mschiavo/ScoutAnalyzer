@@ -1338,7 +1338,7 @@ async function renderAdminRosters() {
       detail.addEventListener("click", () => openRosterDetail(team));
       actions.append(detail);
       if (team.roster_code) {
-        for (const [label, download] of [["Importa .sq", false], ["Riscarica e sincronizza", true]]) {
+        for (const [label, download] of [["Importa .sq", false], ["Ricarica", true]]) {
           const button = document.createElement("button");
           button.className = "btn btn-secondary btn-sm btn-roster-action";
           button.textContent = label;
@@ -1348,7 +1348,7 @@ async function renderAdminRosters() {
       }
       const remove = document.createElement("button");
       remove.className = "btn btn-danger btn-sm btn-roster-action";
-      remove.textContent = "Disattiva roster";
+      remove.textContent = "Disattiva";
       remove.addEventListener("click", () => disableRoster(team));
       actions.append(" ", remove);
     }
@@ -2164,7 +2164,7 @@ function renderAdminMatchesFullRows() {
       <td style="text-align: center;"><b>${match.events_count || 0}</b></td>
       <td style="text-align: center;"><b style="color: ${logsColor};">${match.logs_count || 0}</b></td>
       <td style="text-align: center; white-space: nowrap;">
-        <button class="btn btn-primary btn-sm" onclick="openMatchInDashboard(${match.id})">👁️ Apri Gara</button>
+        <button class="btn btn-primary btn-sm" onclick="openMatchInDashboard(${match.id})">👁️ Apri</button>
         <button class="btn btn-secondary btn-sm" onclick="reloadMatchFile(${match.id})">📤 Ricarica file</button>
         <button class="btn btn-secondary btn-sm" id="btn-reval-${match.id}" onclick="revalidateMatchFromAdmin(${match.id})">🔄 Valida Gara</button>
         <button class="btn btn-danger btn-sm" onclick="deleteMatch(${match.id}, '${escapeHtml(match.match_code)}')">🗑️ Elimina</button>

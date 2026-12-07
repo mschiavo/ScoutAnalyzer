@@ -771,6 +771,8 @@ select:focus, input[type="text"]:focus, input[type="password"]:focus, input[type
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
+  min-width: 0;
+  max-width: calc(100vw - 24px);
 }
 
 #duplicate-audit-dialog:not([open]) {
@@ -803,6 +805,18 @@ select:focus, input[type="text"]:focus, input[type="password"]:focus, input[type
   padding: 16px 20px;
   border-bottom: 1px solid var(--border-color);
   flex-shrink: 0;
+  min-width: 0;
+}
+
+.modal-header h3 {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 700px) {
+  #admin-rules-modal .add-rule-form {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .btn-close {
@@ -1020,7 +1034,8 @@ select:focus, input[type="text"]:focus, input[type="password"]:focus, input[type
 
 /* LARGE MODALS & ADMIN PANELS */
 .modal-large {
-  max-width: 960px;
+  width: 96%;
+  max-width: 1120px;
   max-height: 90vh;
 }
 
@@ -1028,6 +1043,67 @@ select:focus, input[type="text"]:focus, input[type="password"]:focus, input[type
   display: grid;
   grid-template-columns: 360px 1fr;
   gap: 22px;
+  min-width: 0;
+}
+
+.admin-grid > *,
+.admin-form-col,
+.admin-table-col,
+.modal-body,
+.rules-container,
+.table-wrapper-small {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.table-wrapper-small {
+  width: 100%;
+}
+
+#users-table td,
+#users-table th,
+#rules-table td,
+#rules-table th,
+#logins-table td,
+#logins-table th {
+  overflow-wrap: anywhere;
+  word-break: normal;
+}
+
+#users-table td:nth-child(4) {
+  white-space: normal;
+}
+
+#rules-table {
+  table-layout: fixed;
+}
+
+#logins-table {
+  table-layout: fixed;
+}
+
+#logins-table td:first-child,
+#logins-table td:nth-child(3),
+#logins-table td:last-child {
+  overflow-wrap: anywhere;
+}
+
+#admin-users-modal .modal-body,
+#admin-rules-modal .modal-body,
+#admin-logins-modal .modal-body {
+  width: 100%;
+  min-width: 0;
+}
+
+#admin-rules-modal .rules-container,
+#admin-rules-modal .add-rule-panel {
+  width: 100%;
+  min-width: 0;
+}
+
+#admin-rules-modal .add-rule-form {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
 @media (max-width: 800px) {
@@ -1658,6 +1734,30 @@ table td {
   min-width: 0;
   table-layout: fixed;
   border-collapse: collapse;
+}
+
+#admin-matches-full-table {
+  table-layout: auto;
+}
+
+#admin-matches-full-table th:nth-child(-n+3),
+#admin-matches-full-table td:nth-child(-n+3) {
+  width: 1%;
+  white-space: nowrap;
+}
+
+#admin-matches-full-table th:nth-child(4),
+#admin-matches-full-table th:nth-child(5) {
+  min-width: 120px;
+}
+
+#admin-matches-full-table td:last-child {
+  min-width: 180px;
+  white-space: normal !important;
+}
+
+#admin-matches-full-table td:last-child .btn {
+  margin: 2px;
 }
 
 .admin-matches-table th {
