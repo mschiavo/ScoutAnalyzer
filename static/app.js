@@ -17,6 +17,7 @@ let state = {
 };
 
 let adminMatchesFullRows = [];
+let adminAnomalyLogsCache = new Map();
 const adminMatchFilterIds = [
   "filter-match-round",
   "filter-match-team",
@@ -24,6 +25,7 @@ const adminMatchFilterIds = [
   "filter-match-group",
   "filter-match-anomalies",
 ];
+const adminAnomalyFilterIds = adminMatchFilterIds.map(id => id.replace("filter-match", "filter-anomaly-match"));
 
 // DOM Elements - Login Gate
 const loginOverlay = document.getElementById("login-overlay");
@@ -409,6 +411,7 @@ function setupEventListeners() {
 
   // Admin Matches Navigation & Actions
   btnOpenMatchesModal.addEventListener("click", () => switchView("admin-matches"));
+  document.getElementById("btn-open-anomalies-page").addEventListener("click", () => switchView("admin-anomalies"));
   adminMatchFilterIds.forEach(id => {
     document.getElementById(id).addEventListener("change", renderAdminMatchesFullRows);
   });
@@ -416,10 +419,19 @@ function setupEventListeners() {
     adminMatchFilterIds.forEach(id => { document.getElementById(id).value = "all"; });
     renderAdminMatchesFullRows();
   });
+  adminAnomalyFilterIds.forEach(id => {
+    document.getElementById(id).addEventListener("change", renderAdminAnomaliesRows);
+  });
+  document.getElementById("btn-reset-anomaly-filters").addEventListener("click", () => {
+    adminAnomalyFilterIds.forEach(id => { document.getElementById(id).value = "all"; });
+    renderAdminAnomaliesRows();
+  });
+  document.getElementById("admin-anomalies-tbody").addEventListener("click", handleAnomalyExpandClick);
   const btnBackToDashboard = document.getElementById("btn-back-to-dashboard");
   if (btnBackToDashboard) {
     btnBackToDashboard.addEventListener("click", () => switchView("dashboard"));
   }
+  document.getElementById("btn-back-from-anomalies").addEventListener("click", () => switchView("dashboard"));
   const btnAdminRevalAll = document.getElementById("btn-admin-revalidate-all");
   if (btnAdminRevalAll) {
     btnAdminRevalAll.addEventListener("click", handleAdminRevalidateAllMatches);
@@ -2032,12 +2044,13 @@ async function downloadAlignedDvw() {
 
 // --- VIEW SWITCHING (SPA) ---
 function switchView(viewName) {
-  const views = ["dashboard", "admin-matches", "admin-rosters", "admin-roster-detail", "timecode-alignment"];
+  const views = ["dashboard", "admin-matches", "admin-anomalies", "admin-rosters", "admin-roster-detail", "timecode-alignment"];
   const selected = views.includes(viewName) ? viewName : "dashboard";
   for (const view of views) {
     document.getElementById(`view-${view}`).style.display = view === selected ? "flex" : "none";
   }
   if (selected === "admin-matches") renderAdminMatchesFullTable();
+  if (selected === "admin-anomalies") renderAdminAnomaliesTable();
   if (selected === "admin-rosters") renderAdminRosters();
 }
 window.switchView = switchView;
@@ -2051,14 +2064,15 @@ window.openMatchInDashboard = openMatchInDashboard;
 async function renderAdminMatchesFullTable() {
   const tbody = document.getElementById("admin-matches-full-tbody");
   if (!tbody) return;
-  tbody.innerHTML = '<tr><td colspan="11" class="empty-state">Caricamento partite...</td></tr>';
+  tbody.innerHTML = '<tr><td colspan="10" class="empty-state">Caricamento partite...</td></tr>';
   try {
     const res = await authFetch("/api/matches");
     if (!res.ok) throw new Error("Errore nel recupero delle partite");
     adminMatchesFullRows = await res.json() || [];
+    adminAnomalyLogsCache = new Map();
 
     if (adminMatchesFullRows.length === 0) {
-      tbody.innerHTML = '<tr><td colspan="11" class="empty-state">Nessuna partita presente nel database.</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="10" class="empty-state">Nessuna partita presente nel database.</td></tr>';
       document.getElementById("admin-matches-filter-count").textContent = "";
       return;
     }
@@ -2066,22 +2080,23 @@ async function renderAdminMatchesFullTable() {
     populateAdminMatchFilters(adminMatchesFullRows);
     renderAdminMatchesFullRows();
   } catch (err) {
-    tbody.innerHTML = `<tr><td colspan="11" class="empty-state" style="color:#ef4444;">${escapeHtml(err.message)}</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="10" class="empty-state" style="color:#ef4444;">${escapeHtml(err.message)}</td></tr>`;
   }
 }
 
-function populateAdminMatchFilters(matches) {
-  const previous = Object.fromEntries(adminMatchFilterIds.map(id => [id, document.getElementById(id).value]));
+function populateAdminMatchFilters(matches, filterIds = adminMatchFilterIds) {
+  const [roundId, teamId, categoryId, groupId] = filterIds;
+  const previous = Object.fromEntries(filterIds.map(id => [id, document.getElementById(id).value]));
   const normalizeRound = value => {
     const number = Number(value);
     return value !== null && value !== undefined && value !== "" && Number.isFinite(number) ? String(number) : String(value ?? "");
   };
   const options = {
-    "filter-match-round": [...new Set(matches.map(match => normalizeRound(match.giornata)).filter(Boolean))]
+    [roundId]: [...new Set(matches.map(match => normalizeRound(match.giornata)).filter(Boolean))]
       .sort((a, b) => Number(a) - Number(b)).map(value => [value, `Giornata ${value.padStart(2, "0")}`]),
-    "filter-match-category": [...new Set(matches.map(match => match.categoria).filter(Boolean))]
+    [categoryId]: [...new Set(matches.map(match => match.categoria).filter(Boolean))]
       .sort((a, b) => String(a).localeCompare(String(b))).map(value => [String(value), String(value)]),
-    "filter-match-group": [...new Set(matches.map(match => match.girone).filter(Boolean))]
+    [groupId]: [...new Set(matches.map(match => match.girone).filter(Boolean))]
       .sort((a, b) => String(a).localeCompare(String(b))).map(value => [String(value), String(value)]),
   };
 
@@ -2094,15 +2109,15 @@ function populateAdminMatchFilters(matches) {
         teams.set(key, { name: name || code, code });
       });
   });
-  options["filter-match-team"] = [...teams.entries()]
+  options[teamId] = [...teams.entries()]
     .sort((a, b) => String(a[1].name).localeCompare(String(b[1].name)))
     .map(([value, team]) => [value, team.code && team.code !== team.name ? `${team.name} (${team.code})` : team.name]);
 
   const allLabels = {
-    "filter-match-round": "Tutte",
-    "filter-match-team": "Tutte",
-    "filter-match-category": "Tutte",
-    "filter-match-group": "Tutti",
+    [roundId]: "Tutte",
+    [teamId]: "Tutte",
+    [categoryId]: "Tutte",
+    [groupId]: "Tutti",
   };
   Object.entries(options).forEach(([id, entries]) => {
     const select = document.getElementById(id);
@@ -2112,20 +2127,19 @@ function populateAdminMatchFilters(matches) {
   });
 }
 
-function renderAdminMatchesFullRows() {
-  const tbody = document.getElementById("admin-matches-full-tbody");
-  if (!tbody) return;
-  const round = document.getElementById("filter-match-round").value;
-  const team = document.getElementById("filter-match-team").value;
-  const category = document.getElementById("filter-match-category").value;
-  const group = document.getElementById("filter-match-group").value;
-  const anomalies = document.getElementById("filter-match-anomalies").value;
+function getFilteredAdminMatches(filterIds = adminMatchFilterIds) {
+  const [roundId, teamId, categoryId, groupId, anomaliesId] = filterIds;
+  const round = document.getElementById(roundId).value;
+  const team = document.getElementById(teamId).value;
+  const category = document.getElementById(categoryId).value;
+  const group = document.getElementById(groupId).value;
+  const anomalies = document.getElementById(anomaliesId).value;
   const normalizeRound = value => {
     const number = Number(value);
     return value !== null && value !== undefined && value !== "" && Number.isFinite(number) ? String(number) : String(value ?? "");
   };
 
-  const matches = adminMatchesFullRows.filter(match => {
+  return adminMatchesFullRows.filter(match => {
     if (round !== "all" && normalizeRound(match.giornata) !== round) return false;
     if (category !== "all" && String(match.categoria ?? "") !== category) return false;
     if (group !== "all" && String(match.girone ?? "") !== group) return false;
@@ -2142,9 +2156,15 @@ function renderAdminMatchesFullRows() {
     return true;
   });
 
+}
+
+function renderAdminMatchesFullRows() {
+  const tbody = document.getElementById("admin-matches-full-tbody");
+  if (!tbody) return;
+  const matches = getFilteredAdminMatches();
   document.getElementById("admin-matches-filter-count").textContent = `${matches.length} di ${adminMatchesFullRows.length} gare`;
   if (!matches.length) {
-    tbody.innerHTML = '<tr><td colspan="11" class="empty-state">Nessuna gara corrisponde ai filtri selezionati.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="10" class="empty-state">Nessuna gara corrisponde ai filtri selezionati.</td></tr>';
     return;
   }
 
@@ -2160,7 +2180,9 @@ function renderAdminMatchesFullRows() {
       <td><strong>${escapeHtml(match.away_name || match.away_code || "-")}</strong></td>
       <td><span class="scout-author-chip">${escapeHtml(match.scout_author || "N.D.")}</span></td>
       <td style="text-align: center;"><span class="score-badge-final">${escapeHtml(match.final_score || "0 - 0")}</span></td>
+      <!-- Parziali set disattivati; si possono riattivare più avanti.
       <td><span class="set-partials-text">${escapeHtml(match.set_scores || "N.D.")}</span></td>
+      -->
       <td style="text-align: center;"><b>${match.events_count || 0}</b></td>
       <td style="text-align: center;"><b style="color: ${logsColor};">${match.logs_count || 0}</b></td>
       <td style="text-align: center; white-space: nowrap;">
@@ -2173,6 +2195,98 @@ function renderAdminMatchesFullRows() {
     tr.title = `Nome file: ${match.source_filename || `${match.match_code}.dvw`}`;
     tbody.appendChild(tr);
   });
+}
+
+async function renderAdminAnomaliesTable() {
+  const tbody = document.getElementById("admin-anomalies-tbody");
+  if (!tbody) return;
+  tbody.innerHTML = '<tr><td colspan="10" class="empty-state">Caricamento gare...</td></tr>';
+  try {
+    const res = await authFetch("/api/matches");
+    if (!res.ok) throw new Error("Errore nel recupero delle partite");
+    adminMatchesFullRows = await res.json() || [];
+    adminAnomalyLogsCache = new Map();
+    populateAdminMatchFilters(adminMatchesFullRows, adminAnomalyFilterIds);
+    renderAdminAnomaliesRows();
+  } catch (err) {
+    tbody.innerHTML = `<tr><td colspan="10" class="empty-state" style="color:#ef4444;">${escapeHtml(err.message)}</td></tr>`;
+  }
+}
+
+function renderAdminAnomaliesRows() {
+  const tbody = document.getElementById("admin-anomalies-tbody");
+  if (!tbody) return;
+  const matches = getFilteredAdminMatches(adminAnomalyFilterIds);
+  document.getElementById("anomaly-match-filter-count").textContent = `${matches.length} di ${adminMatchesFullRows.length} gare`;
+  if (!matches.length) {
+    tbody.innerHTML = '<tr><td colspan="10" class="empty-state">Nessuna gara corrisponde ai filtri selezionati.</td></tr>';
+    return;
+  }
+
+  tbody.innerHTML = matches.map(match => {
+    const logsColor = Number(match.logs_count || 0) > 0 ? "#f87171" : "#10b981";
+    return `<tr data-match-id="${match.id}">
+      <td>${match.giornata === null || match.giornata === undefined || match.giornata === "" ? "—" : escapeHtml(String(match.giornata).padStart(2, "0"))}</td>
+      <td>${escapeHtml(match.categoria || "—")}</td>
+      <td>${escapeHtml(match.girone || "—")}</td>
+      <td><strong>${escapeHtml(match.home_name || match.home_code || "-")}</strong></td>
+      <td><strong>${escapeHtml(match.away_name || match.away_code || "-")}</strong></td>
+      <td><span class="scout-author-chip">${escapeHtml(match.scout_author || "N.D.")}</span></td>
+      <td style="text-align:center"><span class="score-badge-final">${escapeHtml(match.final_score || "0 - 0")}</span></td>
+      <td style="text-align:center"><b>${match.events_count || 0}</b></td>
+      <td style="text-align:center"><b style="color:${logsColor}">${match.logs_count || 0}</b></td>
+      <td class="anomaly-toggle-cell"><button class="btn btn-secondary btn-sm anomaly-expand-button" type="button" data-match-id="${match.id}" aria-expanded="false" aria-label="Mostra anomalie gara">⌄</button></td>
+    </tr>`;
+  }).join("");
+}
+
+async function handleAnomalyExpandClick(event) {
+  const button = event.target.closest(".anomaly-expand-button");
+  if (!button) return;
+  const matchId = Number(button.dataset.matchId);
+  const parentRow = button.closest("tr");
+  const currentDetail = parentRow.nextElementSibling;
+  if (currentDetail?.classList.contains("anomaly-details-row")) {
+    currentDetail.remove();
+    button.setAttribute("aria-expanded", "false");
+    button.textContent = "⌄";
+    return;
+  }
+
+  const detailRow = document.createElement("tr");
+  detailRow.className = "anomaly-details-row";
+  detailRow.innerHTML = '<td colspan="10"><div class="anomaly-details-content">Caricamento anomalie...</div></td>';
+  parentRow.after(detailRow);
+  button.setAttribute("aria-expanded", "true");
+  button.textContent = "⌃";
+  const content = detailRow.querySelector(".anomaly-details-content");
+  try {
+    let logs = adminAnomalyLogsCache.get(matchId);
+    if (!logs) {
+      const res = await authFetch(`/api/matches/${matchId}/logs`);
+      if (!res.ok) throw new Error(await parseErrorResponse(res, "Impossibile caricare le anomalie"));
+      logs = (await res.json()).filter(log =>
+        !(log.validation_source === "ROSTER_VARIATION" && log.parsed_status === "OK")
+      );
+      adminAnomalyLogsCache.set(matchId, logs);
+    }
+    if (!logs.length) {
+      content.innerHTML = '<p class="empty-state">Nessuna anomalia registrata per questa gara.</p>';
+      return;
+    }
+    content.innerHTML = `<div class="anomaly-detail-list">${logs.map(log => `
+      <article class="anomaly-detail-item">
+        <div class="anomaly-detail-meta">
+          <span>Riga ${log.line_number ?? "—"}</span>
+          <span>${escapeHtml(log.validation_source || "VALIDAZIONE")}</span>
+          <span>${escapeHtml(log.parsed_status || "ANOMALIA")}</span>
+          ${log.raw_code ? `<code>${escapeHtml(log.raw_code)}</code>` : ""}
+        </div>
+        <p>${escapeHtml(log.error_summary || "Anomalia rilevata")}</p>
+      </article>`).join("")}</div>`;
+  } catch (error) {
+    content.innerHTML = `<p class="error-tag">${escapeHtml(error.message)}</p>`;
+  }
 }
 
 async function requestRevalidation(url) {
