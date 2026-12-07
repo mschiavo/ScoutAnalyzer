@@ -13,7 +13,7 @@ import io
 from pydantic import BaseModel
 
 from src.dvw_parser import DVWParser
-from src.ingestion_manager import DuplicateMatch, IngestionManager, UnknownRoster, scout_section_hash
+from src.ingestion_manager import DuplicateMatch, IngestionManager, UnknownRoster
 from src.state_engine import MatchStateEngine
 from src.roster_manager import RosterManager
 from src.api.auth import (User, get_current_user, require_admin, require_upload_access,
@@ -35,8 +35,6 @@ class AuditFileRequest(BaseModel):
     categoria: Optional[str] = None
     girone: Optional[str] = None
     giornata: Optional[str] = None
-    replace_match_id: Optional[int] = None
-    replace_file_hash: Optional[str] = None
     create_new: bool = False
     roster_policy: Literal["ask", "add", "skip"] = "ask"
 
@@ -539,8 +537,7 @@ def get_match_logs(match_id: int, current_user: User = Depends(verify_match_acce
     conn.close()
     return rows
 
-def _audit_dvw(content, filename, path, campionato, categoria, girone, giornata, replace_match_id, roster_policy,
-               create_new, replace_file_hash):
+def _audit_dvw(content, filename, path, campionato, categoria, girone, giornata, roster_policy, create_new):
     from src.storage_manager import StorageManager, build_storage_key
 
     parsed = DVWParser(path).parse()
@@ -558,10 +555,7 @@ def _audit_dvw(content, filename, path, campionato, categoria, girone, giornata,
     category = categoria or "B1F"
     group = girone or "B"
     scope = build_storage_key(season, category, group, round_number, filename).rsplit("/", 2)[0]
-    if create_new and replace_match_id is not None:
-        raise HTTPException(status_code=400, detail="Scegli una sola azione per il caricamento.")
     file_hash = hashlib.sha256(content).hexdigest()
-    scout_hash = scout_section_hash(content)
     storage = StorageManager()
 
     def save_file(cursor, match_id, separate_file):
@@ -569,7 +563,7 @@ def _audit_dvw(content, filename, path, campionato, categoria, girone, giornata,
             proposed_path = build_storage_key(season, category, group, round_number, filename)
             cursor.execute("SELECT 1 FROM matches WHERE storage_path = ? LIMIT 1", (proposed_path,))
             separate_file = bool(cursor.fetchone()) or os.path.exists(os.path.join(storage.base_dir, proposed_path))
-        stored_name = f"{match_code[:160]}__{match_id}_{file_hash[:12]}.dvw" if separate_file else filename
+        stored_name = f"{match_code[:160]}__{match_id}.dvw" if separate_file else filename
         storage_path, _ = storage.save_dvw(
             content, stored_name, campionato=season, categoria=category, girone=group, giornata=round_number
         )
@@ -577,18 +571,17 @@ def _audit_dvw(content, filename, path, campionato, categoria, girone, giornata,
 
     try:
         result = IngestionManager().ingest_dvw(
-            parsed, audit_scope=scope, giornata=round_number, replace_match_id=replace_match_id,
-            roster_policy=roster_policy, create_new=create_new, file_hash=file_hash, scout_hash=scout_hash, save_file=save_file,
-            replace_file_hash=replace_file_hash
+            parsed, audit_scope=scope, giornata=round_number,
+            roster_policy=roster_policy, create_new=create_new, file_hash=file_hash, save_file=save_file
         )
     except UnknownRoster as error:
         raise HTTPException(status_code=409, detail={"code": "unknown_rosters", "teams": error.teams}) from error
     except DuplicateMatch as error:
         raise HTTPException(status_code=409, detail={
-            "code": "identical_file" if error.identical else "duplicate_match",
-            "message": "File identico già importato." if error.identical else "Esiste già una rilevazione da confrontare.",
+            "code": "duplicate_key" if error.exact_key else "duplicate_match",
+            "message": "Esiste già una rilevazione con gli stessi dati identificativi." if error.exact_key else "La stessa gara risulta già importata con dati identificativi diversi.",
             "incoming": error.incoming,
-            "matches": [{key: value for key, value in match.items() if key not in {"internal_code", "identical"}}
+            "matches": [{key: value for key, value in match.items() if key not in {"internal_code", "same_identity"}}
                         for match in error.matches],
         }) from error
 
@@ -614,8 +607,6 @@ async def audit_upload(
     categoria: Optional[str] = Form(None),
     girone: Optional[str] = Form(None),
     giornata: Optional[str] = Form(None),
-    replace_match_id: Optional[int] = Form(None),
-    replace_file_hash: Optional[str] = Form(None),
     create_new: bool = Form(False),
     roster_policy: Literal["ask", "add", "skip"] = Form("ask"),
     current_user: User = Depends(require_upload_access)
@@ -647,8 +638,8 @@ async def audit_upload(
                         status_code=403,
                         detail="Puoi caricare solo gare che coinvolgono almeno una squadra assegnata al tuo profilo."
                     )
-            return _audit_dvw(content, filename, path, campionato, categoria, girone, giornata, replace_match_id,
-                              roster_policy, create_new, replace_file_hash)
+            return _audit_dvw(content, filename, path, campionato, categoria, girone, giornata,
+                              roster_policy, create_new)
         except HTTPException:
             raise
         except Exception as error:
@@ -663,8 +654,8 @@ def audit_file(payload: AuditFileRequest, current_user: User = Depends(require_a
     try:
         with open(path, "rb") as stream:
             return _audit_dvw(stream.read(), os.path.basename(path), path, payload.campionato,
-                              payload.categoria, payload.girone, payload.giornata, payload.replace_match_id,
-                              payload.roster_policy, payload.create_new, payload.replace_file_hash)
+                              payload.categoria, payload.girone, payload.giornata,
+                              payload.roster_policy, payload.create_new)
     except HTTPException:
         raise
     except Exception as error:

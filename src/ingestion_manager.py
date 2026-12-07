@@ -1,38 +1,18 @@
 import json
 import os
 import sqlite3
-import hashlib
+import uuid
 from typing import Dict, Any, List, Optional
 from src.db import get_db_connection, scout_filename_metadata
 
 DEFAULT_CONFIG_PATH = "config/config.json"
 
 
-def scout_section_hash(content: bytes):
-    """Hash delle righe della sezione scout, ignorando solo la codifica dei newline."""
-    try:
-        text = content.decode("utf-8")
-    except UnicodeDecodeError:
-        text = content.decode("latin-1")
-    lines, in_scout = [], False
-    for line in text.splitlines():
-        marker = line.strip().upper()
-        if marker.startswith("[") and marker.endswith("]"):
-            section = marker[1:-1]
-            if in_scout:
-                break
-            in_scout = section in {"3SCOUT", "SCOUT3"}
-            continue
-        if in_scout:
-            lines.append(line)
-    return hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest() if in_scout else None
-
-
 class DuplicateMatch(Exception):
-    def __init__(self, matches, incoming, identical=False):
+    def __init__(self, matches, incoming, exact_key=False):
         self.matches = matches
         self.incoming = incoming
-        self.identical = identical
+        self.exact_key = exact_key
 
 
 class UnknownRoster(Exception):
@@ -54,8 +34,8 @@ class IngestionManager:
         self.db_path = get_sqlite_path(cfg_db)
 
     def ingest_dvw(self, parsed_data: Dict[str, Any], *, audit_scope=None,
-                   giornata=None, replace_match_id=None, roster_policy=None,
-                   create_new=False, file_hash=None, scout_hash=None, save_file=None, replace_file_hash=None) -> Dict[str, Any]:
+                   giornata=None, roster_policy=None,
+                   create_new=False, file_hash=None, save_file=None) -> Dict[str, Any]:
         """Ingestione completa dei dati nel database con persistenza delle validazioni sintattiche."""
         conn = get_db_connection(self.db_path)
         cursor = conn.cursor()
@@ -73,34 +53,32 @@ class IngestionManager:
             match_info = parsed_data.get("match_info", {})
             match_code = match_info.get("match_code", "UNKNOWN_MATCH")
             source_match_code = match_code if audit_scope is not None else None
-            replacement = None
-            duplicate_same_code = False
+            force_new_code = False
             if audit_scope is not None:
                 if not isinstance(conn, sqlite3.Connection):
                     cursor.execute("SELECT id FROM teams WHERE id IN (?, ?) ORDER BY id FOR UPDATE", (home_team_id, away_team_id))
                 duplicates = self._find_duplicate_matches(cursor, home_team_id, away_team_id,
-                                                          match_code, giornata, audit_scope, scout_hash)
+                                                          giornata, audit_scope)
                 teams = parsed_data.get("teams", {})
+                incoming_author = scout_filename_metadata(match_code)[1]
                 incoming = {"match_code": match_code, "home_name": teams.get("home_name") or teams.get("home_code"),
                             "away_name": teams.get("away_name") or teams.get("away_code"),
-                            "scout_author": scout_filename_metadata(match_code)[1], "giornata": giornata}
-                identical = [match for match in duplicates if match["identical"]]
-                if identical:
-                    raise DuplicateMatch(identical, incoming, identical=True)
-                duplicate_same_code = any(match["internal_code"] == match_code for match in duplicates)
-                if replace_match_id is not None:
-                    replacement = next((match for match in duplicates if match["id"] == replace_match_id and match["replaceable"]), None)
-                    if replacement is None or (replace_file_hash is not None and replacement["file_hash"] != replace_file_hash):
-                        raise DuplicateMatch(duplicates, incoming)
-                elif duplicates and not create_new:
-                    # La stessa gara può avere due scout indipendenti (uno per rilevatore).
-                    # Chiediamo una scelta solo quando la sezione play-by-play è identica.
-                    duplicates = [match for match in duplicates if match["identical"]]
-                    if duplicates:
-                        raise DuplicateMatch(duplicates, incoming, identical=True)
+                            "scout_author": incoming_author, "giornata": giornata,
+                            "audit_scope": audit_scope}
+                exact_identity = [match for match in duplicates if match["same_identity"]]
+                if exact_identity and not create_new:
+                    raise DuplicateMatch(exact_identity, incoming, exact_key=True)
+                if duplicates and not create_new:
+                    raise DuplicateMatch(duplicates, incoming)
+                force_new_code = create_new
 
-                if create_new or duplicate_same_code or (replacement and replacement["internal_code"] != match_code):
-                    match_code = f"{match_code} [{file_hash}]"
+            # match_code è vincolato univocamente nel database: non sovrascrivere
+            # un'altra importazione che abbia lo stesso nome file.
+            cursor.execute("SELECT 1 FROM matches WHERE match_code = ?", (match_code,))
+            if cursor.fetchone():
+                force_new_code = True
+            if force_new_code:
+                match_code = f"{match_code} [import-{uuid.uuid4().hex[:12]}]"
 
             if unknown and roster_policy == "ask":
                 raise UnknownRoster(unknown)
@@ -114,8 +92,6 @@ class IngestionManager:
             # 2. Inserimento/Aggiornamento Partita (matches)
             date_played = match_info.get("date")
 
-            if replacement:
-                cursor.execute("UPDATE matches SET match_code = ? WHERE id = ?", (match_code, replacement["id"]))
             cursor.execute("""
                 INSERT INTO matches (match_code, scheduled_date, home_team_id, away_team_id, status, giornata, audit_scope, source_match_code)
                 VALUES (?, ?, ?, ?, 'PENDING', ?, ?, ?)
@@ -277,9 +253,9 @@ class IngestionManager:
 
             storage_path = None
             if save_file is not None:
-                storage_path = save_file(cursor, match_id, bool(replacement or create_new))
-                cursor.execute("UPDATE matches SET storage_path = ?, file_hash = ?, scout_hash = ? WHERE id = ?",
-                               (storage_path, file_hash, scout_hash, match_id))
+                storage_path = save_file(cursor, match_id, bool(create_new))
+                cursor.execute("UPDATE matches SET storage_path = ?, file_hash = ? WHERE id = ?",
+                               (storage_path, file_hash, match_id))
             conn.commit()
             return {
                 "status": "SUCCESS",
@@ -298,23 +274,22 @@ class IngestionManager:
         finally:
             conn.close()
 
-    def _find_duplicate_matches(self, cursor, home_id, away_id, match_code, round_number, scope, scout_hash):
+    def _find_duplicate_matches(self, cursor, home_id, away_id, round_number, scope):
         cursor.execute("""
             SELECT m.id, m.match_code, m.source_match_code, m.giornata, m.audit_scope, m.storage_path,
-                   m.home_team_id, m.away_team_id, m.scout_author, m.file_hash, m.scout_hash,
+                   m.home_team_id, m.away_team_id, m.scout_author,
                    ht.name AS home_name, at.name AS away_name
             FROM matches m JOIN teams ht ON ht.id = m.home_team_id JOIN teams at ON at.id = m.away_team_id
-            WHERE m.match_code = ? OR m.source_match_code = ? OR m.scout_hash = ?
-               OR (m.home_team_id = ? AND m.away_team_id = ?)
+            WHERE (m.home_team_id = ? AND m.away_team_id = ?)
                OR (m.home_team_id = ? AND m.away_team_id = ?)
             ORDER BY m.id
-        """, (match_code, match_code, scout_hash, home_id, away_id, away_id, home_id))
+        """, (home_id, away_id, away_id, home_id))
         matches = []
         for row in cursor.fetchall():
             match = dict(row)
             path = (match["storage_path"] or "").replace("\\", "/").split("/")
             stored_scope = match["audit_scope"] or ("/".join(path[:-2]) if len(path) >= 5 else "")
-            same_scope = not stored_scope or stored_scope.upper().replace("/", "-") == scope.upper().replace("/", "-")
+            same_scope = bool(stored_scope) and stored_scope.upper().replace("/", "-") == scope.upper().replace("/", "-")
             stored_code = match["source_match_code"] or match["match_code"]
             filename_round, author = scout_filename_metadata(stored_code)
             stored_round = filename_round or match["giornata"]
@@ -322,24 +297,16 @@ class IngestionManager:
                 stored_round = int(path[-2])
             same_order = (match["home_team_id"], match["away_team_id"]) == (home_id, away_id)
             reverse_order = (match["home_team_id"], match["away_team_id"]) == (away_id, home_id)
-            same_fixture = (same_order or reverse_order) and same_scope and round_number == stored_round
+            same_fixture = same_order or reverse_order
             stored_author = author or match["scout_author"]
-            stored_scout_hash = match["scout_hash"]
-            if same_fixture and scout_hash and not stored_scout_hash and match["storage_path"]:
-                try:
-                    from src.storage_manager import StorageManager
-                    stored_scout_hash = scout_section_hash(StorageManager().get_dvw_bytes(match["storage_path"]))
-                    if stored_scout_hash:
-                        cursor.execute("UPDATE matches SET scout_hash = ? WHERE id = ?", (stored_scout_hash, match["id"]))
-                except Exception:
-                    pass
-            identical = bool(same_fixture and scout_hash and scout_hash == stored_scout_hash)
             if same_fixture:
+                incoming_author = scout_filename_metadata(match_code)[1]
+                same_identity = same_scope and round_number == stored_round and (incoming_author or "") == (stored_author or "")
                 matches.append({"id": match["id"], "match_code": stored_code, "internal_code": match["match_code"],
                                 "home_name": match["home_name"], "away_name": match["away_name"],
                                 "scout_author": stored_author, "giornata": stored_round,
-                                "file_hash": match["file_hash"],
-                                "identical": identical, "replaceable": same_fixture or (same_order and same_scope and stored_round is None)})
+                                "audit_scope": stored_scope,
+                                "same_identity": same_identity})
         return matches
 
     def _ensure_championship(self, cursor: Any, match_info: Dict[str, Any]) -> int:

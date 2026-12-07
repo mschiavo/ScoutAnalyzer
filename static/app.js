@@ -1098,11 +1098,11 @@ async function submitMatchAudit(submit) {
     const data = await res.json();
     if (res.ok) return data;
     const detail = data.detail;
-    if (res.status === 409 && detail?.code === "identical_file") {
-      alert(`File identico già importato.\n${auditMatchSummary(detail.matches[0])}`);
+    if (res.status === 409 && detail?.code === "duplicate_key") {
+      alert(`Rilevazione già presente con gli stessi dati identificativi.\n${auditMatchSummary(detail.matches[0])}`);
       return null;
     }
-    if (res.status === 409 && detail?.code === "duplicate_match" && !options.replace_match_id && !options.create_new) {
+    if (res.status === 409 && detail?.code === "duplicate_match" && !options.create_new) {
       const decision = await chooseDuplicateAudit(detail);
       if (!decision) return null;
       Object.assign(options, decision);
@@ -1119,31 +1119,23 @@ async function submitMatchAudit(submit) {
 }
 
 function auditMatchSummary(match) {
-  return `${match.home_name || "—"} (casa) · ${match.away_name || "—"} (ospite) · Rilevatore ${match.scout_author || "non indicato"} · Giornata ${match.giornata ?? "—"} · ${match.match_code}.dvw`;
+  const [season, category, group] = String(match.audit_scope || "").split("/");
+  return `${match.home_name || "—"} (casa) · ${match.away_name || "—"} (ospite) · Giornata ${match.giornata ?? "—"} · ${category || "Categoria n.d."} · Girone ${group || "n.d."} · Scout ${match.scout_author || "non indicato"} · ${season || "stagione n.d."} · ${match.match_code}.dvw`;
 }
 
 function chooseDuplicateAudit({ incoming, matches }) {
   const dialog = document.getElementById("duplicate-audit-dialog");
   const existing = document.getElementById("duplicate-audit-existing");
-  const target = document.getElementById("duplicate-audit-target");
   document.getElementById("duplicate-audit-incoming").textContent = `Nuovo file: ${auditMatchSummary(incoming)}`;
   existing.replaceChildren(...matches.map(match => {
     const item = document.createElement("li");
     item.textContent = `Import #${match.id} · ${auditMatchSummary(match)}`;
     return item;
   }));
-  const replaceable = matches.filter(match => match.replaceable);
-  target.replaceChildren(...replaceable.map(match => new Option(`#${match.id} · ${match.match_code}`, match.id)));
-  target.disabled = !replaceable.length;
-  document.getElementById("duplicate-audit-replace").disabled = !replaceable.length;
   dialog.returnValue = "discard";
   return new Promise(resolve => {
     dialog.addEventListener("close", () => {
-      if (dialog.returnValue === "replace" && target.value) {
-        const original = replaceable.find(match => match.id === Number(target.value));
-        resolve({ replace_match_id: original.id, ...(original.file_hash ? { replace_file_hash: original.file_hash } : {}) });
-      }
-      else if (dialog.returnValue === "new") resolve({ create_new: true });
+      if (dialog.returnValue === "new") resolve({ create_new: true });
       else resolve(null);
     }, { once: true });
     dialog.showModal();
