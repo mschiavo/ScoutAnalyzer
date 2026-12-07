@@ -442,6 +442,13 @@
             <option value="without">Senza anomalie</option>
           </select>
         </label>
+        <label>Tipo anomalia
+          <select id="filter-anomaly-severity">
+            <option value="ALL">TUTTO</option>
+            <option value="ERROR">ERROR</option>
+            <option value="WARNING">WARNING</option>
+          </select>
+        </label>
         <button id="btn-reset-anomaly-filters" class="btn btn-secondary btn-sm" type="button">Azzera filtri</button>
         <span id="anomaly-match-filter-count" class="admin-matches-filter-count"></span>
       </section>
@@ -880,7 +887,7 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=3000.32"></script>
+  <script src="/static/app.js?v=3000.33"></script>
 </body>
 </html>
 

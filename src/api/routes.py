@@ -142,7 +142,13 @@ def list_matches(current_user: User = Depends(get_current_user)):
         m.home_sets_won, m.away_sets_won, m.final_score, m.set_scores,
         (SELECT COUNT(*) FROM match_sets ms
          WHERE ms.match_id = m.id AND ms.home_score IS NOT NULL AND ms.away_score IS NOT NULL) AS sets_count,
-        m.events_count, m.logs_count, m.scout_author, m.giornata, m.audit_scope, m.storage_path,
+        m.events_count, m.logs_count,
+        (SELECT COUNT(*) FROM validation_logs vl WHERE vl.match_id = m.id
+         AND UPPER(COALESCE(vl.parsed_status, '')) = 'ERROR') AS errors_count,
+        (SELECT COUNT(*) FROM validation_logs vl WHERE vl.match_id = m.id
+         AND UPPER(COALESCE(vl.parsed_status, '')) = 'WARNING'
+         AND NOT (COALESCE(vl.validation_source, '') = 'ROSTER_VARIATION' AND UPPER(COALESCE(vl.parsed_status, '')) = 'OK')) AS warnings_count,
+        m.scout_author, m.giornata, m.audit_scope, m.storage_path,
         ht.code as home_code, ht.name as home_name,
         at.code as away_code, at.name as away_name
     """

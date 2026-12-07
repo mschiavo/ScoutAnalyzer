@@ -422,8 +422,10 @@ function setupEventListeners() {
   adminAnomalyFilterIds.forEach(id => {
     document.getElementById(id).addEventListener("change", renderAdminAnomaliesRows);
   });
+  document.getElementById("filter-anomaly-severity").addEventListener("change", renderAdminAnomaliesRows);
   document.getElementById("btn-reset-anomaly-filters").addEventListener("click", () => {
     adminAnomalyFilterIds.forEach(id => { document.getElementById(id).value = "all"; });
+    document.getElementById("filter-anomaly-severity").value = "ALL";
     renderAdminAnomaliesRows();
   });
   document.getElementById("admin-anomalies-tbody").addEventListener("click", handleAnomalyExpandClick);
@@ -2216,7 +2218,12 @@ async function renderAdminAnomaliesTable() {
 function renderAdminAnomaliesRows() {
   const tbody = document.getElementById("admin-anomalies-tbody");
   if (!tbody) return;
-  const matches = getFilteredAdminMatches(adminAnomalyFilterIds);
+  const severity = document.getElementById("filter-anomaly-severity").value;
+  const matches = getFilteredAdminMatches(adminAnomalyFilterIds).filter(match => {
+    if (severity === "ERROR") return Number(match.errors_count || 0) > 0;
+    if (severity === "WARNING") return Number(match.warnings_count || 0) > 0;
+    return true;
+  });
   document.getElementById("anomaly-match-filter-count").textContent = `${matches.length} di ${adminMatchesFullRows.length} gare`;
   if (!matches.length) {
     tbody.innerHTML = '<tr><td colspan="10" class="empty-state">Nessuna gara corrisponde ai filtri selezionati.</td></tr>';
@@ -2225,6 +2232,8 @@ function renderAdminAnomaliesRows() {
 
   tbody.innerHTML = matches.map(match => {
     const logsColor = Number(match.logs_count || 0) > 0 ? "#f87171" : "#10b981";
+    const visibleAnomalies = severity === "ERROR" ? Number(match.errors_count || 0)
+      : severity === "WARNING" ? Number(match.warnings_count || 0) : Number(match.logs_count || 0);
     return `<tr data-match-id="${match.id}">
       <td>${match.giornata === null || match.giornata === undefined || match.giornata === "" ? "—" : escapeHtml(String(match.giornata).padStart(2, "0"))}</td>
       <td>${escapeHtml(match.categoria || "—")}</td>
@@ -2234,7 +2243,7 @@ function renderAdminAnomaliesRows() {
       <td><span class="scout-author-chip">${escapeHtml(match.scout_author || "N.D.")}</span></td>
       <td style="text-align:center"><span class="score-badge-final">${escapeHtml(match.final_score || "0 - 0")}</span></td>
       <td style="text-align:center"><b>${match.events_count || 0}</b></td>
-      <td style="text-align:center"><b style="color:${logsColor}">${match.logs_count || 0}</b></td>
+      <td style="text-align:center"><b style="color:${visibleAnomalies ? logsColor : "#10b981"}">${visibleAnomalies}</b></td>
       <td class="anomaly-toggle-cell"><button class="btn btn-secondary btn-sm anomaly-expand-button" type="button" data-match-id="${match.id}" aria-expanded="false" aria-label="Mostra anomalie gara">⌄</button></td>
     </tr>`;
   }).join("");
@@ -2270,11 +2279,15 @@ async function handleAnomalyExpandClick(event) {
       );
       adminAnomalyLogsCache.set(matchId, logs);
     }
-    if (!logs.length) {
+    const severity = document.getElementById("filter-anomaly-severity").value;
+    const visibleLogs = severity === "ALL" ? logs : logs.filter(log =>
+      String(log.parsed_status || "").toUpperCase() === severity
+    );
+    if (!visibleLogs.length) {
       content.innerHTML = '<p class="empty-state">Nessuna anomalia registrata per questa gara.</p>';
       return;
     }
-    content.innerHTML = `<div class="anomaly-detail-list">${logs.map(log => `
+    content.innerHTML = `<div class="anomaly-detail-list">${visibleLogs.map(log => `
       <article class="anomaly-detail-item">
         <div class="anomaly-detail-meta">
           <span>Riga ${log.line_number ?? "—"}</span>
