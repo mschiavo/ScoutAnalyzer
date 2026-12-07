@@ -48,7 +48,7 @@ class TerminalRuleSchema(BaseModel):
     terminal_eval: str
     followup_skills: List[str]
     followup_evals: List[str]
-    must_be_opponent: bool = True
+    must_be_opponent: Optional[bool] = True
 
 
 class SubstitutionSettings(BaseModel):

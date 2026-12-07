@@ -1716,7 +1716,7 @@ async function loadAdminRules() {
         <td><code>${r.terminal_eval}</code></td>
         <td><code>${(r.followup_skills || []).join(", ")}</code></td>
         <td><code>${(r.followup_evals || []).join(", ")}</code></td>
-        <td>${r.must_be_opponent ? "Avversaria" : "Stessa Squadra"}</td>
+        <td>${r.must_be_opponent === null ? "Qualsiasi squadra" : r.must_be_opponent ? "Avversaria" : "Stessa Squadra"}</td>
         <td>
           <button class="btn btn-danger" style="padding:2px 8px; font-size:0.75rem;" onclick="deleteRule(${idx})">🗑️</button>
         </td>
@@ -1745,7 +1745,7 @@ async function handleAddRule() {
   const tEval = ruleTermEval.value;
   const fSkills = ruleFollowSkills.value.split(",").map(s => s.trim().toUpperCase()).filter(Boolean);
   const fEvals = ruleFollowEvals.value.split(",").map(e => e.trim()).filter(Boolean);
-  const isOpp = ruleMustOpponent.value === "true";
+  const mustBeOpponent = ruleMustOpponent.value === "any" ? null : ruleMustOpponent.value === "true";
 
   if (!desc || fSkills.length === 0 || fEvals.length === 0) {
     alert("Compila tutti i campi della regola.");
@@ -1762,7 +1762,7 @@ async function handleAddRule() {
         terminal_eval: tEval,
         followup_skills: fSkills,
         followup_evals: fEvals,
-        must_be_opponent: isOpp
+        must_be_opponent: mustBeOpponent
       })
     });
     if (!res.ok) throw new Error((await res.json()).detail);

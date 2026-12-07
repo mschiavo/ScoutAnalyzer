@@ -120,7 +120,7 @@
       "followup_evals": [
         "="
       ],
-      "must_be_opponent": false
+      "must_be_opponent": null
     },
     {
       "description": "Difesa errata (D=) dopo attacco punto (A#) o muro errato (B=)",

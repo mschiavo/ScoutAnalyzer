@@ -564,7 +564,7 @@ class MatchStateEngine:
                 if skill in rule.get("followup_skills", []) and evaluation in rule.get("followup_evals", []):
                     must_opponent = rule.get("must_be_opponent", True)
                     is_opponent = (team_code != t_team)
-                    if must_opponent == is_opponent:
+                    if must_opponent is None or must_opponent == is_opponent:
                         return True
 
         # 2. Fallback cablato sicuro
@@ -572,7 +572,7 @@ class MatchStateEngine:
             return True
         if t_skill == 'A' and t_eval == '/' and skill == 'B' and evaluation == '#':
             return True
-        if t_skill == 'B' and t_eval == '=' and skill == 'D' and evaluation == '=' and team_code == t_team:
+        if t_skill == 'B' and t_eval == '=' and skill == 'D' and evaluation == '=':
             return True
         if t_skill == 'S' and t_eval == '#' and skill == 'R' and evaluation == '=':
             return True
