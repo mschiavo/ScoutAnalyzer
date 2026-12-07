@@ -1284,11 +1284,59 @@ select:focus, input[type="text"]:focus, input[type="password"]:focus, input[type
   gap: 12px;
 }
 
+.admin-matches-filters {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px 14px;
+  flex-wrap: wrap;
+  margin: 14px 24px 0;
+  padding: 12px 14px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  flex-shrink: 0;
+}
+
+.admin-matches-filters label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.admin-matches-filters select {
+  min-width: 128px;
+  max-width: 220px;
+  padding: 7px 9px;
+  color: var(--text-main);
+  background: var(--bg-card-alt);
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+}
+
+.admin-matches-filter-count {
+  margin-left: auto;
+  padding: 7px 2px;
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  white-space: nowrap;
+}
+
 .admin-matches-full-container {
   padding: 16px 24px;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+}
+
+#view-admin-matches .table-wrapper-full {
+  overflow: auto;
+}
+
+#view-admin-matches .admin-matches-table {
+  min-width: 1260px;
 }
 
 .table-wrapper-full {
@@ -1456,6 +1504,14 @@ select:focus, input[type="text"]:focus, input[type="password"]:focus, input[type
 }
 
 @media (max-width: 720px) {
+  .admin-matches-filters {
+    margin-left: 12px;
+    margin-right: 12px;
+  }
+  .admin-matches-filter-count {
+    margin-left: 0;
+    width: 100%;
+  }
   .alignment-controls,
   .alignment-settings {
     margin-left: 12px;

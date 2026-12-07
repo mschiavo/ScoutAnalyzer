@@ -142,7 +142,7 @@ def list_matches(current_user: User = Depends(get_current_user)):
         m.home_sets_won, m.away_sets_won, m.final_score, m.set_scores,
         (SELECT COUNT(*) FROM match_sets ms
          WHERE ms.match_id = m.id AND ms.home_score IS NOT NULL AND ms.away_score IS NOT NULL) AS sets_count,
-        m.events_count, m.logs_count, m.scout_author,
+        m.events_count, m.logs_count, m.scout_author, m.giornata, m.audit_scope, m.storage_path,
         ht.code as home_code, ht.name as home_name,
         at.code as away_code, at.name as away_name
     """
@@ -174,7 +174,32 @@ def list_matches(current_user: User = Depends(get_current_user)):
         m = dict(r)
         m["final_score"] = m.get("final_score") or "0 - 0"
         m["set_scores"] = m.get("set_scores") or "N.D."
-        m["scout_author"] = scout_filename_metadata(m["match_code"])[1] or m.get("scout_author") or "N.D."
+        filename_round, filename_author = scout_filename_metadata(m["match_code"])
+        m["scout_author"] = filename_author or m.get("scout_author") or "N.D."
+        stored_filename = str(m.get("storage_path") or "").replace("\\", "/").rsplit("/", 1)[-1]
+        fallback_filename = str(m["match_code"] or "")
+        if fallback_filename and not fallback_filename.lower().endswith(".dvw"):
+            fallback_filename += ".dvw"
+        m["source_filename"] = stored_filename or fallback_filename
+
+        scope_parts = [part for part in str(m.get("audit_scope") or "").replace("\\", "/").split("/") if part]
+        storage_parts = [part for part in str(m.get("storage_path") or "").replace("\\", "/").split("/") if part]
+        if len(scope_parts) >= 3:
+            m["categoria"] = scope_parts[-2]
+            m["girone"] = scope_parts[-1]
+        elif len(storage_parts) >= 5:
+            m["categoria"] = storage_parts[-4]
+            m["girone"] = storage_parts[-3]
+        else:
+            m["categoria"] = None
+            m["girone"] = None
+        if m.get("giornata") is None:
+            if filename_round is not None:
+                m["giornata"] = filename_round
+            elif len(storage_parts) >= 5 and storage_parts[-2].isdigit():
+                m["giornata"] = int(storage_parts[-2])
+        m.pop("audit_scope", None)
+        m.pop("storage_path", None)
         rows.append(m)
 
     conn.close()

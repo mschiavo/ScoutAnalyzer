@@ -16,6 +16,15 @@ let state = {
   editingRosterPlayer: null
 };
 
+let adminMatchesFullRows = [];
+const adminMatchFilterIds = [
+  "filter-match-round",
+  "filter-match-team",
+  "filter-match-category",
+  "filter-match-group",
+  "filter-match-anomalies",
+];
+
 // DOM Elements - Login Gate
 const loginOverlay = document.getElementById("login-overlay");
 const loginForm = document.getElementById("login-form");
@@ -391,6 +400,13 @@ function setupEventListeners() {
 
   // Admin Matches Navigation & Actions
   btnOpenMatchesModal.addEventListener("click", () => switchView("admin-matches"));
+  adminMatchFilterIds.forEach(id => {
+    document.getElementById(id).addEventListener("change", renderAdminMatchesFullRows);
+  });
+  document.getElementById("btn-reset-match-filters").addEventListener("click", () => {
+    adminMatchFilterIds.forEach(id => { document.getElementById(id).value = "all"; });
+    renderAdminMatchesFullRows();
+  });
   const btnBackToDashboard = document.getElementById("btn-back-to-dashboard");
   if (btnBackToDashboard) {
     btnBackToDashboard.addEventListener("click", () => switchView("dashboard"));
@@ -2020,41 +2036,127 @@ window.openMatchInDashboard = openMatchInDashboard;
 async function renderAdminMatchesFullTable() {
   const tbody = document.getElementById("admin-matches-full-tbody");
   if (!tbody) return;
-  tbody.innerHTML = '<tr><td colspan="9" class="empty-state">Caricamento partite...</td></tr>';
+  tbody.innerHTML = '<tr><td colspan="11" class="empty-state">Caricamento partite...</td></tr>';
   try {
     const res = await authFetch("/api/matches");
     if (!res.ok) throw new Error("Errore nel recupero delle partite");
-    const matches = await res.json();
+    adminMatchesFullRows = await res.json() || [];
 
-    if (!matches || matches.length === 0) {
-      tbody.innerHTML = '<tr><td colspan="9" class="empty-state">Nessuna partita presente nel database.</td></tr>';
+    if (adminMatchesFullRows.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="11" class="empty-state">Nessuna partita presente nel database.</td></tr>';
+      document.getElementById("admin-matches-filter-count").textContent = "";
       return;
     }
 
-    tbody.innerHTML = "";
-    matches.forEach(m => {
-      const tr = document.createElement("tr");
-      const logsColor = (m.logs_count || 0) > 0 ? "#f87171" : "#10b981";
-      tr.innerHTML = `
-        <td><code>${escapeHtml(m.match_code)}</code></td>
-        <td><span class="scout-author-chip">${escapeHtml(m.scout_author || "N.D.")}</span></td>
-        <td><strong>${escapeHtml(m.home_name || m.home_code || "-")}</strong></td>
-        <td><strong>${escapeHtml(m.away_name || m.away_code || "-")}</strong></td>
-        <td style="text-align: center;"><span class="score-badge-final">${m.final_score || "0 - 0"}</span></td>
-        <td><span class="set-partials-text">${escapeHtml(m.set_scores || "N.D.")}</span></td>
-        <td style="text-align: center;"><b>${m.events_count || 0}</b></td>
-        <td style="text-align: center;"><b style="color: ${logsColor};">${m.logs_count || 0}</b></td>
-        <td style="text-align: center; white-space: nowrap;">
-          <button class="btn btn-primary btn-sm" onclick="openMatchInDashboard(${m.id})">👁️ Apri Gara</button>
-          <button class="btn btn-secondary btn-sm" id="btn-reval-${m.id}" onclick="revalidateMatchFromAdmin(${m.id})">🔄 Valida Gara</button>
-          <button class="btn btn-danger btn-sm" onclick="deleteMatch(${m.id}, '${escapeHtml(m.match_code)}')">🗑️ Elimina</button>
-        </td>
-      `;
-      tbody.appendChild(tr);
-    });
+    populateAdminMatchFilters(adminMatchesFullRows);
+    renderAdminMatchesFullRows();
   } catch (err) {
-    tbody.innerHTML = `<tr><td colspan="9" class="empty-state" style="color:#ef4444;">${err.message}</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="11" class="empty-state" style="color:#ef4444;">${escapeHtml(err.message)}</td></tr>`;
   }
+}
+
+function populateAdminMatchFilters(matches) {
+  const previous = Object.fromEntries(adminMatchFilterIds.map(id => [id, document.getElementById(id).value]));
+  const normalizeRound = value => {
+    const number = Number(value);
+    return value !== null && value !== undefined && value !== "" && Number.isFinite(number) ? String(number) : String(value ?? "");
+  };
+  const options = {
+    "filter-match-round": [...new Set(matches.map(match => normalizeRound(match.giornata)).filter(Boolean))]
+      .sort((a, b) => Number(a) - Number(b)).map(value => [value, `Giornata ${value.padStart(2, "0")}`]),
+    "filter-match-category": [...new Set(matches.map(match => match.categoria).filter(Boolean))]
+      .sort((a, b) => String(a).localeCompare(String(b))).map(value => [String(value), String(value)]),
+    "filter-match-group": [...new Set(matches.map(match => match.girone).filter(Boolean))]
+      .sort((a, b) => String(a).localeCompare(String(b))).map(value => [String(value), String(value)]),
+  };
+
+  const teams = new Map();
+  matches.forEach(match => {
+    [[match.home_team_id, match.home_name, match.home_code], [match.away_team_id, match.away_name, match.away_code]]
+      .forEach(([id, name, code]) => {
+        if (!name && !code) return;
+        const key = id !== null && id !== undefined ? String(id) : `code:${code || name}`;
+        teams.set(key, { name: name || code, code });
+      });
+  });
+  options["filter-match-team"] = [...teams.entries()]
+    .sort((a, b) => String(a[1].name).localeCompare(String(b[1].name)))
+    .map(([value, team]) => [value, team.code && team.code !== team.name ? `${team.name} (${team.code})` : team.name]);
+
+  const allLabels = {
+    "filter-match-round": "Tutte",
+    "filter-match-team": "Tutte",
+    "filter-match-category": "Tutte",
+    "filter-match-group": "Tutti",
+  };
+  Object.entries(options).forEach(([id, entries]) => {
+    const select = document.getElementById(id);
+    select.replaceChildren(new Option(allLabels[id], "all"));
+    entries.forEach(([value, label]) => select.add(new Option(label, value)));
+    if (Array.from(select.options).some(option => option.value === previous[id])) select.value = previous[id];
+  });
+}
+
+function renderAdminMatchesFullRows() {
+  const tbody = document.getElementById("admin-matches-full-tbody");
+  if (!tbody) return;
+  const round = document.getElementById("filter-match-round").value;
+  const team = document.getElementById("filter-match-team").value;
+  const category = document.getElementById("filter-match-category").value;
+  const group = document.getElementById("filter-match-group").value;
+  const anomalies = document.getElementById("filter-match-anomalies").value;
+  const normalizeRound = value => {
+    const number = Number(value);
+    return value !== null && value !== undefined && value !== "" && Number.isFinite(number) ? String(number) : String(value ?? "");
+  };
+
+  const matches = adminMatchesFullRows.filter(match => {
+    if (round !== "all" && normalizeRound(match.giornata) !== round) return false;
+    if (category !== "all" && String(match.categoria ?? "") !== category) return false;
+    if (group !== "all" && String(match.girone ?? "") !== group) return false;
+    if (team !== "all") {
+      const homeKey = match.home_team_id !== null && match.home_team_id !== undefined
+        ? String(match.home_team_id) : `code:${match.home_code || match.home_name || ""}`;
+      const awayKey = match.away_team_id !== null && match.away_team_id !== undefined
+        ? String(match.away_team_id) : `code:${match.away_code || match.away_name || ""}`;
+      if (homeKey !== team && awayKey !== team) return false;
+    }
+    const hasAnomalies = Number(match.logs_count || 0) > 0;
+    if (anomalies === "with" && !hasAnomalies) return false;
+    if (anomalies === "without" && hasAnomalies) return false;
+    return true;
+  });
+
+  document.getElementById("admin-matches-filter-count").textContent = `${matches.length} di ${adminMatchesFullRows.length} gare`;
+  if (!matches.length) {
+    tbody.innerHTML = '<tr><td colspan="11" class="empty-state">Nessuna gara corrisponde ai filtri selezionati.</td></tr>';
+    return;
+  }
+
+  tbody.innerHTML = "";
+  matches.forEach(match => {
+    const tr = document.createElement("tr");
+    const logsColor = (match.logs_count || 0) > 0 ? "#f87171" : "#10b981";
+    tr.innerHTML = `
+      <td>${match.giornata === null || match.giornata === undefined || match.giornata === "" ? "—" : escapeHtml(normalizeRound(match.giornata).padStart(2, "0"))}</td>
+      <td>${escapeHtml(match.categoria || "—")}</td>
+      <td>${escapeHtml(match.girone || "—")}</td>
+      <td><strong>${escapeHtml(match.home_name || match.home_code || "-")}</strong></td>
+      <td><strong>${escapeHtml(match.away_name || match.away_code || "-")}</strong></td>
+      <td><span class="scout-author-chip">${escapeHtml(match.scout_author || "N.D.")}</span></td>
+      <td style="text-align: center;"><span class="score-badge-final">${escapeHtml(match.final_score || "0 - 0")}</span></td>
+      <td><span class="set-partials-text">${escapeHtml(match.set_scores || "N.D.")}</span></td>
+      <td style="text-align: center;"><b>${match.events_count || 0}</b></td>
+      <td style="text-align: center;"><b style="color: ${logsColor};">${match.logs_count || 0}</b></td>
+      <td style="text-align: center; white-space: nowrap;">
+        <button class="btn btn-primary btn-sm" onclick="openMatchInDashboard(${match.id})">👁️ Apri Gara</button>
+        <button class="btn btn-secondary btn-sm" id="btn-reval-${match.id}" onclick="revalidateMatchFromAdmin(${match.id})">🔄 Valida Gara</button>
+        <button class="btn btn-danger btn-sm" onclick="deleteMatch(${match.id}, '${escapeHtml(match.match_code)}')">🗑️ Elimina</button>
+      </td>
+    `;
+    tr.title = `Nome file: ${match.source_filename || `${match.match_code}.dvw`}`;
+    tbody.appendChild(tr);
+  });
 }
 
 async function requestRevalidation(url) {
