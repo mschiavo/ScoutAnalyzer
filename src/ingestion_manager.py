@@ -9,10 +9,9 @@ DEFAULT_CONFIG_PATH = "config/config.json"
 
 
 class DuplicateMatch(Exception):
-    def __init__(self, matches, incoming, exact_key=False):
+    def __init__(self, matches, incoming):
         self.matches = matches
         self.incoming = incoming
-        self.exact_key = exact_key
 
 
 class UnknownRoster(Exception):
@@ -35,7 +34,7 @@ class IngestionManager:
 
     def ingest_dvw(self, parsed_data: Dict[str, Any], *, audit_scope=None,
                    giornata=None, roster_policy=None,
-                   create_new=False, file_hash=None, save_file=None) -> Dict[str, Any]:
+                   create_new=False, replace_match_id=None, file_hash=None, save_file=None) -> Dict[str, Any]:
         """Ingestione completa dei dati nel database con persistenza delle validazioni sintattiche."""
         conn = get_db_connection(self.db_path)
         cursor = conn.cursor()
@@ -53,28 +52,32 @@ class IngestionManager:
             match_info = parsed_data.get("match_info", {})
             match_code = match_info.get("match_code", "UNKNOWN_MATCH")
             source_match_code = match_code if audit_scope is not None else None
-            force_new_code = False
-            if audit_scope is not None:
+            replacing = None
+            force_new_code = bool(create_new)
+            if replace_match_id is not None:
+                cursor.execute("SELECT id FROM matches WHERE id = ?", (replace_match_id,))
+                replacing = cursor.fetchone()
+                if replacing is None:
+                    raise ValueError(f"La gara #{replace_match_id} da ricaricare non esiste più.")
+            elif audit_scope is not None:
                 if not isinstance(conn, sqlite3.Connection):
                     cursor.execute("SELECT id FROM teams WHERE id IN (?, ?) ORDER BY id FOR UPDATE", (home_team_id, away_team_id))
                 duplicates = self._find_duplicate_matches(cursor, home_team_id, away_team_id,
                                                           giornata, audit_scope)
                 teams = parsed_data.get("teams", {})
-                incoming_author = scout_filename_metadata(match_code)[1]
                 incoming = {"match_code": match_code, "home_name": teams.get("home_name") or teams.get("home_code"),
                             "away_name": teams.get("away_name") or teams.get("away_code"),
-                            "scout_author": incoming_author, "giornata": giornata,
+                            "giornata": giornata,
                             "audit_scope": audit_scope}
-                exact_identity = [match for match in duplicates if match["same_identity"]]
-                if exact_identity and not create_new:
-                    raise DuplicateMatch(exact_identity, incoming, exact_key=True)
                 if duplicates and not create_new:
                     raise DuplicateMatch(duplicates, incoming)
-                force_new_code = create_new
 
             # match_code è vincolato univocamente nel database: non sovrascrivere
             # un'altra importazione che abbia lo stesso nome file.
-            cursor.execute("SELECT 1 FROM matches WHERE match_code = ?", (match_code,))
+            if replace_match_id is None:
+                cursor.execute("SELECT 1 FROM matches WHERE match_code = ?", (match_code,))
+            else:
+                cursor.execute("SELECT 1 FROM matches WHERE match_code = ? AND id <> ?", (match_code, replace_match_id))
             if cursor.fetchone():
                 force_new_code = True
             if force_new_code:
@@ -92,20 +95,29 @@ class IngestionManager:
             # 2. Inserimento/Aggiornamento Partita (matches)
             date_played = match_info.get("date")
 
-            cursor.execute("""
-                INSERT INTO matches (match_code, scheduled_date, home_team_id, away_team_id, status, giornata, audit_scope, source_match_code)
-                VALUES (?, ?, ?, ?, 'PENDING', ?, ?, ?)
-                ON CONFLICT(match_code) DO UPDATE SET
-                    scheduled_date = excluded.scheduled_date,
-                    home_team_id = excluded.home_team_id,
-                    away_team_id = excluded.away_team_id,
-                    giornata = COALESCE(excluded.giornata, matches.giornata),
-                    audit_scope = COALESCE(excluded.audit_scope, matches.audit_scope),
-                    source_match_code = COALESCE(excluded.source_match_code, matches.source_match_code)
-            """, (match_code, date_played, home_team_id, away_team_id, giornata, audit_scope, source_match_code))
+            if replacing is not None:
+                match_id = replace_match_id
+                cursor.execute("""
+                    UPDATE matches SET match_code = ?, scheduled_date = ?, home_team_id = ?, away_team_id = ?,
+                        status = 'PENDING', giornata = ?, audit_scope = ?, source_match_code = ?
+                    WHERE id = ?
+                """, (match_code, date_played, home_team_id, away_team_id, giornata, audit_scope,
+                      source_match_code, match_id))
+            else:
+                cursor.execute("""
+                    INSERT INTO matches (match_code, scheduled_date, home_team_id, away_team_id, status, giornata, audit_scope, source_match_code)
+                    VALUES (?, ?, ?, ?, 'PENDING', ?, ?, ?)
+                    ON CONFLICT(match_code) DO UPDATE SET
+                        scheduled_date = excluded.scheduled_date,
+                        home_team_id = excluded.home_team_id,
+                        away_team_id = excluded.away_team_id,
+                        giornata = COALESCE(excluded.giornata, matches.giornata),
+                        audit_scope = COALESCE(excluded.audit_scope, matches.audit_scope),
+                        source_match_code = COALESCE(excluded.source_match_code, matches.source_match_code)
+                """, (match_code, date_played, home_team_id, away_team_id, giornata, audit_scope, source_match_code))
 
-            cursor.execute("SELECT id FROM matches WHERE match_code = ?", (match_code,))
-            match_id = cursor.fetchone()[0]
+                cursor.execute("SELECT id FROM matches WHERE match_code = ?", (match_code,))
+                match_id = cursor.fetchone()[0]
 
             # Rimuove i dati derivati dalla versione precedente del file.
             for table in ("events", "actions", "rotations", "validation_logs"):
@@ -253,7 +265,7 @@ class IngestionManager:
 
             storage_path = None
             if save_file is not None:
-                storage_path = save_file(cursor, match_id, bool(create_new))
+                storage_path = save_file(cursor, match_id, bool(create_new or replace_match_id is not None))
                 cursor.execute("UPDATE matches SET storage_path = ?, file_hash = ? WHERE id = ?",
                                (storage_path, file_hash, match_id))
             conn.commit()
@@ -291,22 +303,17 @@ class IngestionManager:
             stored_scope = match["audit_scope"] or ("/".join(path[:-2]) if len(path) >= 5 else "")
             same_scope = bool(stored_scope) and stored_scope.upper().replace("/", "-") == scope.upper().replace("/", "-")
             stored_code = match["source_match_code"] or match["match_code"]
-            filename_round, author = scout_filename_metadata(stored_code)
+            filename_round, _ = scout_filename_metadata(stored_code)
             stored_round = filename_round or match["giornata"]
             if stored_round is None and len(path) >= 5 and path[-2].isdigit():
                 stored_round = int(path[-2])
             same_order = (match["home_team_id"], match["away_team_id"]) == (home_id, away_id)
             reverse_order = (match["home_team_id"], match["away_team_id"]) == (away_id, home_id)
             same_fixture = same_order or reverse_order
-            stored_author = author or match["scout_author"]
-            if same_fixture:
-                incoming_author = scout_filename_metadata(match_code)[1]
-                same_identity = same_scope and round_number == stored_round and (incoming_author or "") == (stored_author or "")
+            if same_fixture and same_scope and round_number == stored_round:
                 matches.append({"id": match["id"], "match_code": stored_code, "internal_code": match["match_code"],
                                 "home_name": match["home_name"], "away_name": match["away_name"],
-                                "scout_author": stored_author, "giornata": stored_round,
-                                "audit_scope": stored_scope,
-                                "same_identity": same_identity})
+                                "giornata": stored_round, "audit_scope": stored_scope})
         return matches
 
     def _ensure_championship(self, cursor: Any, match_info: Dict[str, Any]) -> int:

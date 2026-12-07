@@ -31,15 +31,17 @@ body {
   background-color: var(--bg-main);
   color: var(--text-main);
   line-height: 1.5;
-  height: 100vh;
-  overflow: hidden;
+  min-height: 100vh;
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 
 .app-container {
   display: flex;
   flex-direction: column;
-  height: 100vh;
-  overflow: hidden;
+  min-height: 100vh;
+  height: auto;
+  overflow: visible;
 }
 
 /* TOP HEADER */
@@ -404,15 +406,15 @@ select:focus, input[type="text"]:focus, input[type="password"]:focus, input[type
   gap: 16px;
   padding: 12px 20px;
   flex: 1;
-  min-height: 0;
+  min-height: auto;
   align-items: start;
-  overflow: hidden;
+  overflow: visible;
 }
 
 @media (max-width: 1050px) {
   .dashboard-grid {
     grid-template-columns: 1fr;
-    overflow-y: auto;
+    overflow: visible;
   }
 }
 
@@ -432,9 +434,9 @@ select:focus, input[type="text"]:focus, input[type="password"]:focus, input[type
 }
 
 .events-panel {
-  height: 100%;
-  min-height: 0;
-  overflow: hidden;
+  height: auto;
+  min-height: auto;
+  overflow: visible;
 }
 
 .court-panel .panel-header {
@@ -591,15 +593,16 @@ select:focus, input[type="text"]:focus, input[type="password"]:focus, input[type
 
 /* TABLE PLAY-BY-PLAY */
 .table-wrapper {
-  overflow: auto;
-  flex: 1;
-  min-height: 0;
+  overflow: visible;
+  flex: initial;
+  min-height: auto;
 }
 
 .events-table {
-  width: max-content;
-  min-width: 100%;
-  table-layout: auto;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  table-layout: fixed;
   border-collapse: collapse;
   font-size: 0.85rem;
   text-align: left;
@@ -607,7 +610,8 @@ select:focus, input[type="text"]:focus, input[type="password"]:focus, input[type
 
 .events-table th,
 .events-table td {
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .events-table th {
@@ -745,7 +749,9 @@ select:focus, input[type="text"]:focus, input[type="password"]:focus, input[type
   backdrop-filter: blur(4px);
   z-index: 1000;
   justify-content: center;
-  align-items: center;
+  align-items: flex-start;
+  overflow-y: auto;
+  padding: 3vh 0;
 }
 
 .modal-backdrop.open {
@@ -758,7 +764,9 @@ select:focus, input[type="text"]:focus, input[type="password"]:focus, input[type
   border-radius: 12px;
   width: 92%;
   max-width: 620px;
-  max-height: 90vh;
+  max-height: none;
+  height: fit-content;
+  margin: auto;
   box-shadow: 0 20px 30px rgba(0, 0, 0, 0.5);
   display: flex;
   flex-direction: column;
@@ -772,7 +780,8 @@ select:focus, input[type="text"]:focus, input[type="password"]:focus, input[type
 #duplicate-audit-dialog {
   color: inherit;
   padding: 0;
-  overflow: auto;
+  overflow: visible;
+  max-height: none;
 }
 
 #duplicate-audit-dialog::backdrop {
@@ -806,7 +815,7 @@ select:focus, input[type="text"]:focus, input[type="password"]:focus, input[type
 
 .modal-body {
   padding: 20px;
-  overflow-y: auto;
+  overflow: visible;
   box-sizing: border-box;
 }
 
@@ -1028,8 +1037,8 @@ select:focus, input[type="text"]:focus, input[type="password"]:focus, input[type
 }
 
 .teams-checkbox-list {
-  max-height: 190px;
-  overflow-y: auto;
+  max-height: none;
+  overflow: visible;
   border: 1px solid var(--border-color);
   border-radius: 6px;
   background-color: #0b0f19;
@@ -1104,15 +1113,18 @@ select:focus, input[type="text"]:focus, input[type="password"]:focus, input[type
 }
 
 .table-wrapper-small {
-  overflow-y: auto;
-  max-height: 340px;
+  overflow: visible;
+  max-height: none;
   border: 1px solid var(--border-color);
   border-radius: 6px;
 }
 
 .simple-table {
   width: 100%;
+  max-width: 100%;
   border-collapse: collapse;
+  table-layout: fixed;
+  overflow-wrap: anywhere;
   font-size: 0.82rem;
 }
 
@@ -1129,6 +1141,17 @@ select:focus, input[type="text"]:focus, input[type="password"]:focus, input[type
   padding: 8px 10px;
   border-bottom: 1px solid var(--border-color);
   color: #e2e8f0;
+  overflow-wrap: anywhere;
+  word-break: normal;
+}
+
+table {
+  max-width: 100%;
+}
+
+table th,
+table td {
+  overflow-wrap: anywhere;
 }
 
 .add-rule-form {
@@ -1249,8 +1272,8 @@ select:focus, input[type="text"]:focus, input[type="password"]:focus, input[type
   display: flex;
   flex-direction: column;
   flex: 1;
-  min-height: 0;
-  overflow: hidden;
+  min-height: auto;
+  overflow: visible;
 }
 
 .admin-view-header {
@@ -1282,6 +1305,7 @@ select:focus, input[type="text"]:focus, input[type="password"]:focus, input[type
   display: flex;
   align-items: center;
   gap: 12px;
+  flex-wrap: wrap;
 }
 
 .admin-matches-filters {
@@ -1326,33 +1350,33 @@ select:focus, input[type="text"]:focus, input[type="password"]:focus, input[type
 
 .admin-matches-full-container {
   padding: 16px 24px;
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
+  flex: initial;
+  min-height: auto;
+  overflow: visible;
 }
 
 #view-admin-matches .table-wrapper-full {
-  overflow: auto;
+  overflow: visible;
 }
 
 #view-admin-matches .admin-matches-table {
-  min-width: 1260px;
+  min-width: 0;
 }
 
 .table-wrapper-full {
   background-color: var(--bg-card);
   border: 1px solid var(--border-color);
   border-radius: 10px;
-  overflow: hidden;
+  overflow: visible;
   box-shadow: 0 10px 25px rgba(0, 0, 0, 0.3);
 }
 
 .roster-detail-table-wrap {
-  overflow-x: auto;
+  overflow: visible;
 }
 
 .roster-detail-table-wrap table {
-  min-width: 980px;
+  min-width: 0;
 }
 
 .alignment-controls,
@@ -1428,7 +1452,7 @@ select:focus, input[type="text"]:focus, input[type="password"]:focus, input[type
 .alignment-table-container {
   display: flex;
   flex-direction: column;
-  overflow: hidden;
+  overflow: visible;
 }
 
 .alignment-table-heading {
@@ -1471,13 +1495,15 @@ select:focus, input[type="text"]:focus, input[type="password"]:focus, input[type
 }
 
 .alignment-table-container .table-wrapper-full {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
+  flex: initial;
+  min-height: auto;
+  overflow: visible;
 }
 
 .alignment-table {
-  min-width: 760px;
+  min-width: 0;
+  table-layout: fixed;
+  overflow-wrap: anywhere;
 }
 
 .alignment-table th {
@@ -1504,9 +1530,41 @@ select:focus, input[type="text"]:focus, input[type="password"]:focus, input[type
 }
 
 @media (max-width: 720px) {
+  .app-header {
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 10px 12px;
+  }
+  .dashboard-grid {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 10px 12px;
+  }
+  .court-panel,
+  .events-panel {
+    width: 100%;
+    min-width: 0;
+  }
+  .admin-view-header {
+    padding: 12px;
+  }
+  .admin-view-actions {
+    width: 100%;
+    gap: 8px;
+  }
+  .admin-view-actions .btn {
+    flex: 1 1 auto;
+  }
   .admin-matches-filters {
     margin-left: 12px;
     margin-right: 12px;
+    padding: 10px;
+    gap: 8px;
+  }
+  .admin-matches-filters label,
+  .admin-matches-filters select {
+    min-width: 0;
+    width: 100%;
+    max-width: none;
   }
   .admin-matches-filter-count {
     margin-left: 0;
@@ -1528,10 +1586,77 @@ select:focus, input[type="text"]:focus, input[type="password"]:focus, input[type
   .alignment-table-heading span {
     text-align: left;
   }
+  .admin-matches-full-container {
+    padding: 12px;
+  }
+  .simple-table th,
+  .simple-table td,
+  .admin-matches-table th,
+  .admin-matches-table td,
+  .events-table th,
+  .events-table td {
+    padding: 6px 5px;
+    font-size: 0.7rem;
+  }
+  #events-table th:nth-child(8),
+  #events-table td:nth-child(8),
+  #events-table th:nth-child(9),
+  #events-table td:nth-child(9),
+  #events-table th:nth-child(10),
+  #events-table td:nth-child(10) {
+    display: none;
+  }
+  #view-admin-matches .admin-matches-table th:nth-child(6),
+  #view-admin-matches .admin-matches-table td:nth-child(6),
+  #view-admin-matches .admin-matches-table th:nth-child(8),
+  #view-admin-matches .admin-matches-table td:nth-child(8),
+  #view-admin-matches .admin-matches-table th:nth-child(9),
+  #view-admin-matches .admin-matches-table td:nth-child(9) {
+    display: none;
+  }
+  #view-admin-matches .admin-matches-table td:last-child .btn {
+    display: block;
+    width: 100%;
+    margin: 3px 0;
+  }
+  #view-admin-matches .admin-matches-table td:last-child {
+    white-space: normal !important;
+  }
+  .alignment-table th:nth-child(2),
+  .alignment-table td:nth-child(2),
+  .alignment-table th:nth-child(3),
+  .alignment-table td:nth-child(3) {
+    display: none;
+  }
+}
+
+@media (max-width: 480px) {
+  .admin-view-title-block h2 {
+    font-size: 1rem;
+  }
+  .admin-view-subtitle {
+    font-size: 0.72rem;
+  }
+  #view-admin-matches .admin-matches-table th:nth-child(2),
+  #view-admin-matches .admin-matches-table td:nth-child(2),
+  #view-admin-matches .admin-matches-table th:nth-child(3),
+  #view-admin-matches .admin-matches-table td:nth-child(3),
+  #view-admin-matches .admin-matches-table th:nth-child(7),
+  #view-admin-matches .admin-matches-table td:nth-child(7),
+  #view-admin-matches .admin-matches-table th:nth-child(10),
+  #view-admin-matches .admin-matches-table td:nth-child(10) {
+    display: none;
+  }
+  .events-table td:last-child {
+    max-width: 38vw;
+  }
 }
 
 .admin-matches-table {
   width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  table-layout: fixed;
   border-collapse: collapse;
 }
 
@@ -1551,6 +1676,7 @@ select:focus, input[type="text"]:focus, input[type="password"]:focus, input[type
   font-size: 0.85rem;
   border-bottom: 1px solid rgba(255, 255, 255, 0.05);
   vertical-align: middle;
+  overflow-wrap: anywhere;
 }
 
 .admin-matches-table tr:hover td {

@@ -562,7 +562,8 @@ def get_match_logs(match_id: int, current_user: User = Depends(verify_match_acce
     conn.close()
     return rows
 
-def _audit_dvw(content, filename, path, campionato, categoria, girone, giornata, roster_policy, create_new):
+def _audit_dvw(content, filename, path, campionato, categoria, girone, giornata, roster_policy, create_new,
+               replace_match_id=None):
     from src.storage_manager import StorageManager, build_storage_key
 
     parsed = DVWParser(path).parse()
@@ -570,8 +571,20 @@ def _audit_dvw(content, filename, path, campionato, categoria, girone, giornata,
     match_info = parsed.setdefault("match_info", {})
     match_info["match_code"] = match_code
     filename_round, _ = scout_filename_metadata(match_code)
+    old_storage_path = None
+    if replace_match_id is not None:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute("SELECT storage_path FROM matches WHERE id = ?", (replace_match_id,))
+        target_match = cursor.fetchone()
+        conn.close()
+        if target_match is None:
+            raise HTTPException(status_code=404, detail=f"Gara #{replace_match_id} non trovata.")
+        old_storage_path = target_match["storage_path"]
     try:
-        round_number = filename_round if filename_round is not None else int(giornata or 1)
+        round_number = int(giornata) if replace_match_id is not None and giornata is not None else (
+            filename_round if filename_round is not None else int(giornata or 1)
+        )
     except ValueError:
         raise HTTPException(status_code=400, detail="Giornata non valida")
     if round_number < 1:
@@ -597,21 +610,27 @@ def _audit_dvw(content, filename, path, campionato, categoria, girone, giornata,
     try:
         result = IngestionManager().ingest_dvw(
             parsed, audit_scope=scope, giornata=round_number,
-            roster_policy=roster_policy, create_new=create_new, file_hash=file_hash, save_file=save_file
+            roster_policy=roster_policy, create_new=create_new, replace_match_id=replace_match_id,
+            file_hash=file_hash, save_file=save_file
         )
     except UnknownRoster as error:
         raise HTTPException(status_code=409, detail={"code": "unknown_rosters", "teams": error.teams}) from error
     except DuplicateMatch as error:
         raise HTTPException(status_code=409, detail={
-            "code": "duplicate_key" if error.exact_key else "duplicate_match",
-            "message": "Esiste già una rilevazione con gli stessi dati identificativi." if error.exact_key else "La stessa gara risulta già importata con dati identificativi diversi.",
+            "code": "duplicate_match",
+            "message": "Esiste già una gara con le stesse squadre, giornata, girone e categoria.",
             "incoming": error.incoming,
-            "matches": [{key: value for key, value in match.items() if key not in {"internal_code", "same_identity"}}
+            "matches": [{key: value for key, value in match.items() if key != "internal_code"}
                         for match in error.matches],
         }) from error
 
     match_id = result["match_id"]
     state_result = MatchStateEngine(match_id=match_id).process_match()
+    if old_storage_path and old_storage_path != result.get("storage_path"):
+        try:
+            storage.delete_dvw(old_storage_path)
+        except Exception:
+            logger.warning("File DVW precedente non eliminato dopo il ricaricamento della gara %s", match_id, exc_info=True)
     try:
         storage.backup_database_to_storage()
     except Exception:
@@ -669,6 +688,47 @@ async def audit_upload(
             raise
         except Exception as error:
             raise HTTPException(status_code=500, detail=f"Errore durante l'audit del file caricato: {error}") from error
+
+
+@router.post("/admin/matches/{match_id}/reload")
+async def reload_match_file(
+    match_id: int,
+    file: UploadFile = File(...),
+    roster_policy: Literal["ask", "add", "skip"] = Form("ask"),
+    current_user: User = Depends(require_admin)
+):
+    import tempfile
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute("SELECT giornata, audit_scope, storage_path FROM matches WHERE id = ?", (match_id,))
+    target = cursor.fetchone()
+    conn.close()
+    if target is None:
+        raise HTTPException(status_code=404, detail=f"Gara #{match_id} non trovata.")
+
+    scope = (target["audit_scope"] or "").replace("\\", "/")
+    stored_path = (target["storage_path"] or "").replace("\\", "/")
+    parts = [part for part in (scope or "/".join(stored_path.split("/")[:-2])).split("/") if part]
+    season = parts[0] if len(parts) >= 3 else None
+    category = parts[1] if len(parts) >= 3 else None
+    group = parts[2] if len(parts) >= 3 else None
+    round_number = target["giornata"]
+    if round_number is None and len(stored_path.split("/")) >= 5:
+        round_number = stored_path.split("/")[-2]
+
+    filename = os.path.basename(file.filename or "match.dvw")
+    content = await file.read()
+    with tempfile.TemporaryDirectory() as temporary_dir:
+        path = os.path.join(temporary_dir, "reload.dvw")
+        with open(path, "wb") as stream:
+            stream.write(content)
+        try:
+            return _audit_dvw(content, filename, path, season, category, group, round_number,
+                              roster_policy, False, replace_match_id=match_id)
+        except HTTPException:
+            raise
+        except Exception as error:
+            raise HTTPException(status_code=500, detail=f"Errore durante il ricaricamento della gara: {error}") from error
 
 
 @router.post("/audit/file")

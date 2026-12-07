@@ -335,9 +335,18 @@ function setupEventListeners() {
         if (lbl) lbl.innerHTML = `<strong>File selezionato:</strong> <code>${escapeHtml(files[0].name)}</code>`;
         autoDetectMatchHierarchy(files[0].name);
       } else if (files && files.length > 1) {
-        if (lbl) lbl.innerHTML = `<strong>Selezionati ${files.length} file .dvw</strong> per l'audit cumulativo.`;
+        if (lbl) lbl.innerHTML = `<strong>Selezionati ${files.length} file .dvw</strong> per l'importazione.`;
         autoDetectMatchHierarchy(files[0].name);
       }
+    });
+  }
+  const reloadInput = document.getElementById("reload-match-file-input");
+  if (reloadInput) {
+    reloadInput.addEventListener("change", () => {
+      const file = reloadInput.files?.[0];
+      const matchId = Number(reloadInput.dataset.matchId);
+      reloadInput.value = "";
+      if (file && matchId) handleReloadMatchFile(matchId, file);
     });
   }
   document.querySelectorAll(".preset-file").forEach(link => {
@@ -471,6 +480,7 @@ async function loadMatches(preferredMatchId = null) {
       matchSelect.value = targetId;
       await selectMatch(targetId);
     } else {
+      state.currentMatchId = null;
       resetMatchDisplay();
     }
   } catch (err) {
@@ -969,14 +979,13 @@ async function uploadAndAuditFiles(fileList) {
   let failCount = 0;
   let discardedCount = 0;
   const errors = [];
-  const rosterWarnings = [];
   let lastMatchId = null;
 
   for (let i = 0; i < files.length; i++) {
     const file = files[i];
     auditStatus.innerHTML = `
       <span style="color:#38bdf8;">
-        ⏳ Caricamento e audit (${i + 1}/${files.length}): <b>${escapeHtml(file.name)}</b>...
+        ⏳ Caricamento (${i + 1}/${files.length}): <b>${escapeHtml(file.name)}</b>...
       </span>
     `;
 
@@ -998,8 +1007,6 @@ async function uploadAndAuditFiles(fileList) {
       }
       successCount++;
       lastMatchId = data.match_id;
-      rosterWarnings.push(...data.roster_issues.map(issue => `${file.name}: ${issue}`));
-      rosterWarnings.push(...(await pendingRosterVariations(data)).map(issue => `${file.name}: ${issue}`));
     } catch (err) {
       console.error(`Errore upload ${file.name}:`, err);
       failCount++;
@@ -1011,13 +1018,12 @@ async function uploadAndAuditFiles(fileList) {
     <div style="color:#10b981; font-weight:bold;">
       ${successCount} file caricati, ${discardedCount} scartati, ${failCount} errori.
       ${errors.map(error => `<div style="color:#ef4444;">${escapeHtml(error)}</div>`).join("")}
-      ${rosterWarnings.map(warning => `<div class="error-tag">${escapeHtml(warning)}</div>`).join("")}
     </div>
   `;
 
   await loadMatches(lastMatchId);
 
-  if (failCount || rosterWarnings.length) {
+  if (failCount) {
     btnRunAudit.disabled = false;
     return;
   }
@@ -1040,7 +1046,7 @@ async function runAuditFile() {
   const gir = document.getElementById("upload-girone").value.trim() || "B";
   const gio = document.getElementById("upload-giornata").value.trim() || "01";
 
-  auditStatus.innerHTML = '<span style="color:#38bdf8;">⏳ Esecuzione audit in corso...</span>';
+  auditStatus.innerHTML = '<span style="color:#38bdf8;">⏳ Importazione in corso...</span>';
   btnRunAudit.disabled = true;
 
   try {
@@ -1062,23 +1068,15 @@ async function runAuditFile() {
       return;
     }
 
-    const issues = [...data.roster_issues, ...await pendingRosterVariations(data)];
     auditStatus.innerHTML = `
-      <div style="color:#10b981; font-weight:bold;">✅ Audit completato con successo!</div>
+      <div style="color:#10b981; font-weight:bold;">✅ Importazione completata!</div>
       <div style="margin-top:6px; color:#cbd5e1;">
         Partita: <b>${escapeHtml(data.match_code)}</b> | Storage: <code>${escapeHtml(data.storage_path || "--")}</code><br>
         Eventi: ${data.events_count} | Set: ${data.sets_count}
-        ${issues.map(issue => `<div class="error-tag">${escapeHtml(issue)}</div>`).join("")}
       </div>
     `;
 
-    await loadMatches();
-    selectMatch(data.match_id);
-
-    if (issues.length) {
-      btnRunAudit.disabled = false;
-      return;
-    }
+    await loadMatches(data.match_id);
 
     setTimeout(() => {
       auditModal.classList.remove("open");
@@ -1098,15 +1096,6 @@ async function confirmRosterVariations(matchId, hash, variations) {
   return true;
 }
 
-async function pendingRosterVariations(data) {
-  const variations = data.roster_variations || [];
-  try {
-    return await confirmRosterVariations(data.match_id, data.file_hash, variations) ? [] : variations;
-  } catch (error) {
-    return [...variations, error.message];
-  }
-}
-
 async function submitMatchAudit(submit) {
   const options = {};
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -1114,10 +1103,6 @@ async function submitMatchAudit(submit) {
     const data = await res.json();
     if (res.ok) return data;
     const detail = data.detail;
-    if (res.status === 409 && detail?.code === "duplicate_key") {
-      alert(`Rilevazione già presente con gli stessi dati identificativi.\n${auditMatchSummary(detail.matches[0])}`);
-      return null;
-    }
     if (res.status === 409 && detail?.code === "duplicate_match" && !options.create_new) {
       const decision = await chooseDuplicateAudit(detail);
       if (!decision) return null;
@@ -1136,7 +1121,7 @@ async function submitMatchAudit(submit) {
 
 function auditMatchSummary(match) {
   const [season, category, group] = String(match.audit_scope || "").split("/");
-  return `${match.home_name || "—"} (casa) · ${match.away_name || "—"} (ospite) · Giornata ${match.giornata ?? "—"} · ${category || "Categoria n.d."} · Girone ${group || "n.d."} · Scout ${match.scout_author || "non indicato"} · ${season || "stagione n.d."} · ${match.match_code}.dvw`;
+  return `${match.home_name || "—"} – ${match.away_name || "—"} · Giornata ${match.giornata ?? "—"} · ${category || "Categoria n.d."} · Girone ${group || "n.d."} · ${season || "stagione n.d."}`;
 }
 
 function chooseDuplicateAudit({ incoming, matches }) {
@@ -1157,6 +1142,36 @@ function chooseDuplicateAudit({ incoming, matches }) {
     dialog.showModal();
   });
 }
+
+async function submitReloadMatchFile(matchId, file) {
+  const formData = new FormData();
+  formData.append("file", file);
+  const data = await submitMatchAudit(options => {
+    for (const [key, value] of Object.entries(options)) formData.set(key, value);
+    return authFetch(`/api/admin/matches/${matchId}/reload`, { method: "POST", body: formData });
+  });
+  if (!data) return false;
+  await loadMatches(matchId);
+  await renderAdminMatchesFullTable();
+  if (adminMatchesModal?.classList.contains("open")) await renderAdminMatchesTable();
+  return true;
+}
+
+async function handleReloadMatchFile(matchId, file) {
+  try {
+    if (await submitReloadMatchFile(matchId, file)) {
+      alert(`File ricaricato sulla gara #${matchId}.`);
+    }
+  } catch (error) {
+    alert(`Ricaricamento non riuscito: ${error.message}`);
+  }
+}
+window.reloadMatchFile = matchId => {
+  const input = document.getElementById("reload-match-file-input");
+  if (!input) return;
+  input.dataset.matchId = String(matchId);
+  input.click();
+};
 
 async function openTeamManagement() {
   document.getElementById("admin-teams-modal").classList.add("open");
@@ -2150,6 +2165,7 @@ function renderAdminMatchesFullRows() {
       <td style="text-align: center;"><b style="color: ${logsColor};">${match.logs_count || 0}</b></td>
       <td style="text-align: center; white-space: nowrap;">
         <button class="btn btn-primary btn-sm" onclick="openMatchInDashboard(${match.id})">👁️ Apri Gara</button>
+        <button class="btn btn-secondary btn-sm" onclick="reloadMatchFile(${match.id})">📤 Ricarica file</button>
         <button class="btn btn-secondary btn-sm" id="btn-reval-${match.id}" onclick="revalidateMatchFromAdmin(${match.id})">🔄 Valida Gara</button>
         <button class="btn btn-danger btn-sm" onclick="deleteMatch(${match.id}, '${escapeHtml(match.match_code)}')">🗑️ Elimina</button>
       </td>
@@ -2258,6 +2274,7 @@ async function renderAdminMatchesTable() {
         <td>${m.sets_count || 0}</td>
         <td>${m.events_count || 0}</td>
         <td>
+          <button class="btn btn-secondary btn-sm" onclick="reloadMatchFile(${m.id})">📤 Ricarica file</button>
           <button class="btn btn-danger btn-sm" onclick="deleteMatch(${m.id}, '${escapeHtml(m.match_code)}')">🗑️ Elimina</button>
         </td>
       `;

@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>ScoutAnalyzer 3000 - Volleyball Scout & Lineup Auditor</title>
-  <link rel="stylesheet" href="/static/style.css?v=3000.19">
+  <link rel="stylesheet" href="/static/style.css?v=3000.20">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🏐</text></svg>">
 </head>
 <body>
@@ -66,7 +66,7 @@
             </div>
           </div>
 
-          <button id="btn-open-audit-modal" class="btn btn-primary">➕ Nuovo Audit .DVW</button>
+          <button id="btn-open-audit-modal" class="btn btn-primary">➕ Importa file .DVW</button>
         </div>
 
         <!-- USER BADGE & LOGOUT -->
@@ -409,6 +409,8 @@
       </section>
     </div> <!-- /view-admin-matches -->
 
+    <input id="reload-match-file-input" type="file" accept=".dvw" hidden>
+
     <div id="view-admin-rosters" class="app-view" style="display: none;">
       <section class="admin-view-header">
         <div class="admin-view-title-block"><h2>👥 Gestione Roster</h2></div>
@@ -494,7 +496,7 @@
         </div>
         <div class="modal-footer">
           <button class="btn btn-secondary" value="discard" autofocus>Scarta file</button>
-          <button class="btn btn-primary" value="new">Tieni come nuova gara</button>
+          <button class="btn btn-primary" value="new">Carica</button>
         </div>
       </form>
     </dialog>
@@ -503,7 +505,7 @@
     <div class="modal-backdrop" id="audit-modal">
       <div class="modal-box">
         <div class="modal-header">
-          <h3>Nuovo Audit Completo File Scout (.DVW)</h3>
+          <h3>Importa file scout (.DVW)</h3>
           <button class="btn-close" id="btn-close-audit-modal">&times;</button>
         </div>
         <div class="modal-body">
@@ -828,7 +830,7 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=3000.28"></script>
+  <script src="/static/app.js?v=3000.29"></script>
 </body>
 </html>
 
