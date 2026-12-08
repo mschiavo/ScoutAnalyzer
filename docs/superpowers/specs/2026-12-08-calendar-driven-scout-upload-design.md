@@ -63,6 +63,8 @@ I feed FIPAV usano identificativi che non sempre coincidono con i codici DataVol
 
 Le associazioni dubbie, come quella già segnata da verificare per V&V Modena, non vanno applicate automaticamente. Il processo di sincronizzazione deve segnalare squadre non mappate e non creare fixture con team errati.
 
+La fixture selezionata deve diventare la fonte canonica degli ID squadra nell’import. Oggi `IngestionManager._ensure_teams()` crea o recupera squadre dai codici trovati nel DVW; se il codice del file è diverso da quello censito, usarlo senza override può creare una seconda squadra invece di associare gli eventi alla squadra della fixture. La fase di preparazione deve quindi risolvere l’ordine fisico casa/ospite del file contro la fixture e l’import deve usare gli ID canonici così risolti, mantenendo separato il lato scout.
+
 ## Flusso: caricamento puntuale dalla fixture
 
 1. L’utente seleziona competizione e giornata.
@@ -120,6 +122,8 @@ Le route e le funzioni correnti `audit_upload`, `audit_file`, `_audit_dvw`, `upl
 - SCOUT: consultazione soltanto, a meno che non venga assegnato un permesso di caricamento dedicato.
 
 L’import massivo deve applicare gli stessi controlli per ogni file, non soltanto una volta al lotto.
+
+La gestione roster sconosciuti va anch’essa raccolta prima del commit del lotto o presentata come scelta esplicita di censimento/skip nella revisione: non deve introdurre un prompt inatteso a metà batch dopo che i file precedenti sono già stati importati. La registrazione di un roster ufficiale sconosciuto resta distinta dall’analisi di anomalie del file.
 
 ## Migrazioni e compatibilità
 
