@@ -60,6 +60,29 @@ CREATE TABLE IF NOT EXISTS team_players (
     FOREIGN KEY (player_id) REFERENCES players(id) ON DELETE CASCADE
 );
 
+CREATE TABLE IF NOT EXISTS calendar_fixtures (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    season TEXT NOT NULL,
+    category_code TEXT NOT NULL,
+    group_code TEXT NOT NULL,
+    external_match_id TEXT NOT NULL,
+    round_number INTEGER NOT NULL,
+    home_team_id INTEGER,
+    away_team_id INTEGER,
+    home_external_id TEXT,
+    away_external_id TEXT,
+    home_name TEXT NOT NULL,
+    away_name TEXT NOT NULL,
+    scheduled_date TEXT,
+    source_url TEXT NOT NULL,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (home_team_id) REFERENCES teams(id) ON DELETE SET NULL,
+    FOREIGN KEY (away_team_id) REFERENCES teams(id) ON DELETE SET NULL,
+    UNIQUE(season, category_code, group_code, external_match_id)
+);
+CREATE INDEX IF NOT EXISTS idx_calendar_fixtures_round
+    ON calendar_fixtures(season, category_code, group_code, round_number);
+
 -- 7. Tabella delle Partite / Calendario
 CREATE TABLE IF NOT EXISTS matches (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -82,10 +105,14 @@ CREATE TABLE IF NOT EXISTS matches (
     events_count INTEGER DEFAULT 0,
     logs_count INTEGER DEFAULT 0,
     scout_author TEXT,
+    fixture_id INTEGER REFERENCES calendar_fixtures(id) ON DELETE SET NULL,
+    scout_side TEXT CHECK(scout_side IN ('HOME', 'AWAY')),
     FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE SET NULL,
     FOREIGN KEY (home_team_id) REFERENCES teams(id) ON DELETE CASCADE,
     FOREIGN KEY (away_team_id) REFERENCES teams(id) ON DELETE CASCADE
 );
+CREATE UNIQUE INDEX IF NOT EXISTS idx_matches_fixture_scout_side
+    ON matches(fixture_id, scout_side) WHERE fixture_id IS NOT NULL AND scout_side IS NOT NULL;
 
 -- Atlete, maglie e ruoli dichiarati nel referto della rilevazione
 CREATE TABLE IF NOT EXISTS match_roster_players (
@@ -261,6 +288,18 @@ CREATE TABLE IF NOT EXISTS user_logins (
     login_status TEXT CHECK(login_status IN ('SUCCESS', 'FAILED')) DEFAULT 'SUCCESS',
     logged_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL
+);
+
+CREATE TABLE IF NOT EXISTS scout_file_revisions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    match_id INTEGER NOT NULL REFERENCES matches(id) ON DELETE CASCADE,
+    fixture_id INTEGER NOT NULL REFERENCES calendar_fixtures(id) ON DELETE CASCADE,
+    scout_side TEXT NOT NULL CHECK(scout_side IN ('HOME', 'AWAY')),
+    original_filename TEXT NOT NULL,
+    storage_path TEXT NOT NULL,
+    file_hash TEXT,
+    archived_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    archived_by INTEGER REFERENCES users(id) ON DELETE SET NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_user_teams_user ON user_teams(user_id);

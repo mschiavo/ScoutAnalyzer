@@ -34,7 +34,8 @@ class IngestionManager:
 
     def ingest_dvw(self, parsed_data: Dict[str, Any], *, audit_scope=None,
                    giornata=None, roster_policy=None,
-                   create_new=False, replace_match_id=None, file_hash=None, save_file=None) -> Dict[str, Any]:
+                   create_new=False, replace_match_id=None, file_hash=None, save_file=None,
+                   fixture_id=None, scout_side=None, resolved_team_ids=None, defer_validation=False) -> Dict[str, Any]:
         """Ingestione completa dei dati nel database con persistenza delle validazioni sintattiche."""
         conn = get_db_connection(self.db_path)
         cursor = conn.cursor()
@@ -47,7 +48,10 @@ class IngestionManager:
                 from src.roster_manager import assess_dvw_rosters
                 parsed_data = {**parsed_data, "teams": dict(parsed_data.get("teams", {}))}
                 unknown, protected, roster_issues, roster_variations = assess_dvw_rosters(cursor, parsed_data)
-            home_team_id, away_team_id = self._ensure_teams(cursor, parsed_data.get("teams", {}))
+            if resolved_team_ids:
+                home_team_id, away_team_id = resolved_team_ids
+            else:
+                home_team_id, away_team_id = self._ensure_teams(cursor, parsed_data.get("teams", {}))
 
             match_info = parsed_data.get("match_info", {})
             match_code = match_info.get("match_code", "UNKNOWN_MATCH")
@@ -59,7 +63,7 @@ class IngestionManager:
                 replacing = cursor.fetchone()
                 if replacing is None:
                     raise ValueError(f"La gara #{replace_match_id} da ricaricare non esiste più.")
-            elif audit_scope is not None:
+            elif audit_scope is not None and fixture_id is None:
                 if not isinstance(conn, sqlite3.Connection):
                     cursor.execute("SELECT id FROM teams WHERE id IN (?, ?) ORDER BY id FOR UPDATE", (home_team_id, away_team_id))
                 duplicates = self._find_duplicate_matches(cursor, home_team_id, away_team_id,
@@ -99,14 +103,15 @@ class IngestionManager:
                 match_id = replace_match_id
                 cursor.execute("""
                     UPDATE matches SET match_code = ?, scheduled_date = ?, home_team_id = ?, away_team_id = ?,
-                        status = 'PENDING', giornata = ?, audit_scope = ?, source_match_code = ?
+                        status = 'PENDING', giornata = ?, audit_scope = ?, source_match_code = ?,
+                        fixture_id = COALESCE(?, fixture_id), scout_side = COALESCE(?, scout_side)
                     WHERE id = ?
                 """, (match_code, date_played, home_team_id, away_team_id, giornata, audit_scope,
-                      source_match_code, match_id))
+                      source_match_code, fixture_id, scout_side, match_id))
             else:
                 cursor.execute("""
-                    INSERT INTO matches (match_code, scheduled_date, home_team_id, away_team_id, status, giornata, audit_scope, source_match_code)
-                    VALUES (?, ?, ?, ?, 'PENDING', ?, ?, ?)
+                    INSERT INTO matches (match_code, scheduled_date, home_team_id, away_team_id, status, giornata, audit_scope, source_match_code, fixture_id, scout_side)
+                    VALUES (?, ?, ?, ?, 'PENDING', ?, ?, ?, ?, ?)
                     ON CONFLICT(match_code) DO UPDATE SET
                         scheduled_date = excluded.scheduled_date,
                         home_team_id = excluded.home_team_id,
@@ -114,7 +119,8 @@ class IngestionManager:
                         giornata = COALESCE(excluded.giornata, matches.giornata),
                         audit_scope = COALESCE(excluded.audit_scope, matches.audit_scope),
                         source_match_code = COALESCE(excluded.source_match_code, matches.source_match_code)
-                """, (match_code, date_played, home_team_id, away_team_id, giornata, audit_scope, source_match_code))
+                """, (match_code, date_played, home_team_id, away_team_id, giornata, audit_scope,
+                      source_match_code, fixture_id, scout_side))
 
                 cursor.execute("SELECT id FROM matches WHERE match_code = ?", (match_code,))
                 match_id = cursor.fetchone()[0]
@@ -181,8 +187,11 @@ class IngestionManager:
                 is_valid = ev.get("is_valid", 1)
                 error_note = ev.get("error_note")
 
-                if is_valid == 0:
+                if is_valid == 0 and not defer_validation:
                     syntax_errors.append((match_id, match_code, ev["event_index"], ev.get("extended_code"), "ERROR", error_note))
+                if defer_validation:
+                    is_valid = 1
+                    error_note = None
 
                 home_setter_pos = ev.get("home_setter_pos")
                 away_setter_pos = ev.get("away_setter_pos")
@@ -244,17 +253,17 @@ class IngestionManager:
                 """, events_to_insert)
 
             # Persistiamo gli eventuali log di errore sintattico
-            if syntax_errors:
+            if syntax_errors and not defer_validation:
                 cursor.executemany("""
                     INSERT INTO validation_logs (match_id, file_name, line_number, raw_code, parsed_status, error_summary, validation_source)
                     VALUES (?, ?, ?, ?, ?, ?, 'SYNTAX')
                 """, syntax_errors)
-            if roster_issues:
+            if roster_issues and not defer_validation:
                 cursor.executemany("""
                     INSERT INTO validation_logs (match_id, file_name, raw_code, parsed_status, error_summary, validation_source)
                     VALUES (?, ?, 'ROSTER', 'WARNING', ?, 'ROSTER')
                 """, [(match_id, match_code, issue) for issue in roster_issues])
-            if roster_variations:
+            if roster_variations and not defer_validation:
                 cursor.executemany("""
                     INSERT INTO validation_logs (match_id, file_name, raw_code, parsed_status, error_summary, validation_source)
                     VALUES (?, ?, 'ROSTER', 'WARNING', ?, 'ROSTER_VARIATION')

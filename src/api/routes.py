@@ -10,6 +10,8 @@ from fastapi import APIRouter, HTTPException, Query, Body, File, UploadFile, Dep
 from fastapi.responses import StreamingResponse
 from urllib.parse import quote
 import io
+import re
+from datetime import datetime
 from pydantic import BaseModel
 
 from src.dvw_parser import DVWParser
@@ -19,6 +21,7 @@ from src.roster_manager import RosterManager
 from src.api.auth import (User, get_current_user, require_admin, require_upload_access,
                           load_user_access_scope, verify_password, create_access_token)
 from src.timecode_alignment import DEFAULT_ALIGNMENT_SETTINGS, analyze_alignment, rewrite_dvw_timecodes
+from src.calendar_manager import CALENDAR_FEEDS, sync_official_calendars
 
 router = APIRouter(prefix="/api", tags=["ScoutAnalyzer API"])
 logger = logging.getLogger(__name__)
@@ -210,6 +213,266 @@ def list_matches(current_user: User = Depends(get_current_user)):
 
     conn.close()
     return rows
+
+
+def _calendar_fixture_access(fixture, current_user, side=None):
+    if current_user.role == "ADMIN":
+        return
+    allowed = set(current_user.team_ids or [])
+    if side == "HOME":
+        relevant = {fixture["home_team_id"]}
+    elif side == "AWAY":
+        relevant = {fixture["away_team_id"]}
+    else:
+        relevant = {fixture["home_team_id"], fixture["away_team_id"]}
+    if not relevant.intersection(allowed):
+        raise HTTPException(status_code=403, detail="Non hai accesso alla squadra di questo slot calendario.")
+
+
+@router.get("/calendar/competitions")
+def list_calendar_competitions(current_user: User = Depends(require_upload_access)):
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute("""
+        SELECT DISTINCT season, category_code, group_code
+        FROM calendar_fixtures
+        ORDER BY season DESC, category_code, group_code
+    """)
+    competitions = [dict(row) for row in cursor.fetchall()]
+    if current_user.role != "ADMIN":
+        allowed = set(current_user.team_ids or [])
+        cursor.execute("""
+            SELECT DISTINCT season, category_code, group_code FROM calendar_fixtures
+            WHERE home_team_id IN ({}) OR away_team_id IN ({})
+            ORDER BY season DESC, category_code, group_code
+        """.format(",".join("?" for _ in allowed) or "NULL", ",".join("?" for _ in allowed) or "NULL"),
+                    list(allowed) + list(allowed))
+        competitions = [dict(row) for row in cursor.fetchall()]
+    conn.close()
+    return competitions
+
+
+@router.get("/calendar/rounds")
+def list_calendar_rounds(season: str, category: str, group: str,
+                         current_user: User = Depends(require_upload_access)):
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    scope_sql = ""
+    params = [season, category, group]
+    if current_user.role != "ADMIN":
+        allowed = set(current_user.team_ids or [])
+        marks = ",".join("?" for _ in allowed) or "NULL"
+        scope_sql = f" AND (home_team_id IN ({marks}) OR away_team_id IN ({marks}))"
+        params.extend(allowed)
+        params.extend(allowed)
+    cursor.execute(f"""
+        SELECT DISTINCT round_number FROM calendar_fixtures
+        WHERE season = ? AND category_code = ? AND group_code = ? {scope_sql}
+        ORDER BY round_number
+    """, params)
+    rounds = [row["round_number"] for row in cursor.fetchall()]
+    conn.close()
+    return rounds
+
+
+@router.get("/calendar/fixtures")
+def list_calendar_fixtures(season: str, category: str, group: str, round_number: int,
+                           current_user: User = Depends(require_upload_access)):
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute("""
+        SELECT f.*, ht.code AS home_code, at.code AS away_code,
+               hm.id AS home_match_id, hm.storage_path AS home_storage_path,
+               am.id AS away_match_id, am.storage_path AS away_storage_path
+        FROM calendar_fixtures f
+        LEFT JOIN teams ht ON ht.id = f.home_team_id
+        LEFT JOIN teams at ON at.id = f.away_team_id
+        LEFT JOIN matches hm ON hm.fixture_id = f.id AND hm.scout_side = 'HOME'
+        LEFT JOIN matches am ON am.fixture_id = f.id AND am.scout_side = 'AWAY'
+        WHERE f.season = ? AND f.category_code = ? AND f.group_code = ? AND f.round_number = ?
+        ORDER BY f.scheduled_date, f.id
+    """, (season, category, group, round_number))
+    rows = [dict(row) for row in cursor.fetchall()]
+    if current_user.role != "ADMIN":
+        permitted = []
+        for row in rows:
+            if {row["home_team_id"], row["away_team_id"]}.intersection(set(current_user.team_ids or [])):
+                permitted.append(row)
+        rows = permitted
+    for row in rows:
+        for side in ("home", "away"):
+            path = row.pop(f"{side}_storage_path", None)
+            row[f"{side}_filename"] = path.replace("\\", "/").rsplit("/", 1)[-1] if path else None
+    conn.close()
+    return rows
+
+
+@router.post("/admin/calendar/sync")
+def sync_calendar(current_user: User = Depends(require_admin)):
+    try:
+        return {"status": "SUCCESS", "feeds": sync_official_calendars()}
+    except Exception as error:
+        logger.exception("Sincronizzazione calendario fallita")
+        raise HTTPException(status_code=502, detail=f"Sincronizzazione calendario non riuscita: {error}") from error
+
+
+@router.post("/audit/preview")
+async def preview_audit_file(file: UploadFile = File(...), current_user: User = Depends(require_upload_access)):
+    import tempfile
+    filename = os.path.basename(file.filename or "match.dvw")
+    content = await file.read()
+    with tempfile.TemporaryDirectory() as temporary_dir:
+        path = os.path.join(temporary_dir, "preview.dvw")
+        with open(path, "wb") as stream:
+            stream.write(content)
+        try:
+            parsed = DVWParser(path).parse()
+        except Exception as error:
+            raise HTTPException(status_code=400, detail=f"File DVW non leggibile: {error}") from error
+    round_number, _ = scout_filename_metadata(filename)
+    return {
+        "filename": filename,
+        "round": round_number,
+        "teams": parsed.get("teams", {}),
+        "events_count": len(parsed.get("events", [])),
+    }
+
+
+def _normalize_calendar_team(value):
+    import unicodedata
+    cleaned = unicodedata.normalize("NFKD", str(value or "")).encode("ascii", "ignore").decode().lower()
+    return re.sub(r"[^a-z0-9]+", "", cleaned)
+
+
+@router.post("/calendar/fixtures/{fixture_id}/{side}/upload")
+async def upload_fixture_scout_file(
+    fixture_id: int,
+    side: Literal["HOME", "AWAY"],
+    file: UploadFile = File(...),
+    replace_existing: bool = Form(False),
+    current_user: User = Depends(require_upload_access),
+):
+    import tempfile
+    from src.storage_manager import StorageManager, build_storage_key
+
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute("SELECT * FROM calendar_fixtures WHERE id = ?", (fixture_id,))
+    fixture = cursor.fetchone()
+    if fixture is None:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Fixture calendario non trovata.")
+    try:
+        _calendar_fixture_access(fixture, current_user, side)
+    except Exception:
+        conn.close()
+        raise
+    cursor.execute("SELECT id, storage_path FROM matches WHERE fixture_id = ? AND scout_side = ?", (fixture_id, side))
+    existing = cursor.fetchone()
+    conn.close()
+    if existing and not replace_existing:
+        raise HTTPException(status_code=409, detail={
+            "code": "slot_occupied", "message": "Questo slot contiene già un file.",
+            "filename": (existing["storage_path"] or "").replace("\\", "/").rsplit("/", 1)[-1],
+        })
+
+    filename = os.path.basename(file.filename or "match.dvw")
+    content = await file.read()
+    file_hash = hashlib.sha256(content).hexdigest()
+    with tempfile.TemporaryDirectory() as temporary_dir:
+        path = os.path.join(temporary_dir, "fixture-upload.dvw")
+        with open(path, "wb") as stream:
+            stream.write(content)
+        try:
+            parsed = DVWParser(path).parse()
+        except Exception as error:
+            raise HTTPException(status_code=400, detail=f"File DVW non leggibile: {error}") from error
+
+    teams = parsed.get("teams", {})
+    home_label, away_label = teams.get("home_name") or teams.get("home_code"), teams.get("away_name") or teams.get("away_code")
+    expected_names = {_normalize_calendar_team(fixture["home_name"]), _normalize_calendar_team(fixture["away_name"])}
+    parsed_names = {_normalize_calendar_team(home_label), _normalize_calendar_team(away_label)}
+    expected_ids = {fixture["home_team_id"], fixture["away_team_id"]} - {None}
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    code_ids = {}
+    for key in ("home_code", "away_code"):
+        code = teams.get(key)
+        if code:
+            cursor.execute("SELECT id FROM teams WHERE code = ?", (code,))
+            found = cursor.fetchone()
+            if found:
+                code_ids[code] = found["id"]
+    conn.close()
+    parsed_ids = [code_ids.get(teams.get("home_code")), code_ids.get(teams.get("away_code"))]
+    ids_match = len(expected_ids) == 2 and all(value in expected_ids for value in parsed_ids)
+    names_match = all(parsed_names) and parsed_names == expected_names
+    if expected_ids and not ids_match and not names_match:
+        raise HTTPException(status_code=409, detail={
+            "code": "fixture_teams_mismatch",
+            "message": f"Le squadre nel DVW ({home_label} - {away_label}) non corrispondono alla fixture ({fixture['home_name']} - {fixture['away_name']}).",
+        })
+
+    resolved_ids = None
+    if len(expected_ids) == 2:
+        # Preserve the order used by the DVW, including away-first scouts.
+        if ids_match:
+            resolved_ids = tuple(parsed_ids)
+        elif names_match:
+            resolved_ids = (fixture["home_team_id"], fixture["away_team_id"]) if _normalize_calendar_team(home_label) == _normalize_calendar_team(fixture["home_name"]) else (fixture["away_team_id"], fixture["home_team_id"])
+
+    season, category, group, round_number = fixture["season"], fixture["category_code"], fixture["group_code"], fixture["round_number"]
+    match_code = os.path.splitext(filename)[0]
+    parsed.setdefault("match_info", {})["match_code"] = match_code
+    scope = build_storage_key(season, category, group, round_number, filename).rsplit("/", 2)[0]
+    storage = StorageManager()
+    old_storage_path = existing["storage_path"] if existing else None
+    backup_path = None
+    if old_storage_path:
+        try:
+            old_bytes = storage.get_dvw_bytes(old_storage_path)
+            old_name = os.path.basename(old_storage_path)
+            old_folder = os.path.dirname(old_storage_path).replace("\\", "/")
+            backup_name = f"{datetime.utcnow().strftime('%Y%m%d_%H%M%S_%f')}__{old_name}"
+            backup_path, old_hash = storage.save_dvw(old_bytes, backup_name, season=f"backups/{old_folder}")
+            conn = get_db_connection()
+            cursor = conn.cursor()
+            cursor.execute("""
+                INSERT INTO scout_file_revisions
+                    (match_id, fixture_id, scout_side, original_filename, storage_path, file_hash, archived_by)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+            """, (existing["id"], fixture_id, side, old_name, backup_path, old_hash, current_user.id))
+            conn.commit()
+            conn.close()
+        except Exception as error:
+            raise HTTPException(status_code=500, detail=f"Backup del file corrente non riuscito: {error}") from error
+
+    stored_at = datetime.utcnow().strftime("%Y%m%d_%H%M%S_%f")
+    def save_file(cursor, match_id, separate_file):
+        stored_name = f"fixture{fixture_id}_{side}_{stored_at}_{match_code[:100]}__{match_id}.dvw"
+        storage_path, _ = storage.save_dvw(
+            content, stored_name, campionato=season, categoria=category,
+            girone=group, giornata=round_number,
+        )
+        cursor.execute("UPDATE matches SET storage_path = ?, file_hash = ? WHERE id = ?",
+                       (storage_path, file_hash, match_id))
+        return storage_path
+
+    try:
+        result = IngestionManager().ingest_dvw(
+            parsed, audit_scope=scope, giornata=round_number, roster_policy="skip",
+            replace_match_id=existing["id"] if existing else None,
+            fixture_id=fixture_id, scout_side=side, resolved_team_ids=resolved_ids,
+            defer_validation=True, file_hash=file_hash, save_file=save_file,
+        )
+    except Exception as error:
+        logger.exception("Import fixture %s/%s non riuscito", fixture_id, side)
+        raise HTTPException(status_code=500, detail=f"Importazione non riuscita: {error}") from error
+    try:
+        storage.backup_database_to_storage()
+    except Exception:
+        logger.warning("Backup database non riuscito dopo import fixture %s", fixture_id, exc_info=True)
+    return {**result, "file_hash": file_hash, "backup_path": backup_path, "analysis_status": "PENDING"}
 
 @router.get("/matches/{match_id}")
 def get_match_detail(match_id: int, current_user: User = Depends(verify_match_access)):

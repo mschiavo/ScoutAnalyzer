@@ -70,6 +70,30 @@ CREATE TABLE IF NOT EXISTS team_players (
     FOREIGN KEY (player_id) REFERENCES players(id) ON DELETE CASCADE
 );
 
+-- Fixture del calendario: indipendenti dai file scout importati.
+CREATE TABLE IF NOT EXISTS calendar_fixtures (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    season TEXT NOT NULL,
+    category_code TEXT NOT NULL,
+    group_code TEXT NOT NULL,
+    external_match_id TEXT NOT NULL,
+    round_number INTEGER NOT NULL,
+    home_team_id INTEGER,
+    away_team_id INTEGER,
+    home_external_id TEXT,
+    away_external_id TEXT,
+    home_name TEXT NOT NULL,
+    away_name TEXT NOT NULL,
+    scheduled_date TEXT,
+    source_url TEXT NOT NULL,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (home_team_id) REFERENCES teams(id) ON DELETE SET NULL,
+    FOREIGN KEY (away_team_id) REFERENCES teams(id) ON DELETE SET NULL,
+    UNIQUE(season, category_code, group_code, external_match_id)
+);
+CREATE INDEX IF NOT EXISTS idx_calendar_fixtures_round
+    ON calendar_fixtures(season, category_code, group_code, round_number);
+
 -- 7. Tabella delle Partite / Calendario
 CREATE TABLE IF NOT EXISTS matches (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -91,9 +115,23 @@ CREATE TABLE IF NOT EXISTS matches (
     events_count INTEGER DEFAULT 0,
     logs_count INTEGER DEFAULT 0,
     scout_author TEXT,
+    fixture_id INTEGER REFERENCES calendar_fixtures(id) ON DELETE SET NULL,
+    scout_side TEXT CHECK(scout_side IN ('HOME', 'AWAY')),
     FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE SET NULL,
     FOREIGN KEY (home_team_id) REFERENCES teams(id) ON DELETE CASCADE,
     FOREIGN KEY (away_team_id) REFERENCES teams(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS scout_file_revisions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    match_id INTEGER NOT NULL REFERENCES matches(id) ON DELETE CASCADE,
+    fixture_id INTEGER NOT NULL REFERENCES calendar_fixtures(id) ON DELETE CASCADE,
+    scout_side TEXT NOT NULL CHECK(scout_side IN ('HOME', 'AWAY')),
+    original_filename TEXT NOT NULL,
+    storage_path TEXT NOT NULL,
+    file_hash TEXT,
+    archived_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    archived_by INTEGER REFERENCES users(id) ON DELETE SET NULL
 );
 
 -- Atlete, maglie e ruoli dichiarati nel referto della rilevazione
@@ -328,11 +366,19 @@ def create_database(db_path: Optional[str] = None):
         ("sets_count", "INTEGER DEFAULT 0"),
         ("events_count", "INTEGER DEFAULT 0"),
         ("logs_count", "INTEGER DEFAULT 0"),
-        ("scout_author", "TEXT")
+        ("scout_author", "TEXT"),
+        ("fixture_id", "INTEGER REFERENCES calendar_fixtures(id) ON DELETE SET NULL"),
+        ("scout_side", "TEXT")
     ]
     for col_name, col_type in new_match_cols:
         if col_name not in m_cols:
             cursor.execute(f"ALTER TABLE matches ADD COLUMN {col_name} {col_type}")
+    cursor.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_matches_fixture_scout_side ON matches(fixture_id, scout_side) WHERE fixture_id IS NOT NULL AND scout_side IS NOT NULL")
+
+    cursor.execute("PRAGMA table_info(calendar_fixtures)")
+    fixture_cols = {row[1] for row in cursor.fetchall()}
+    if fixture_cols:
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_calendar_fixtures_round ON calendar_fixtures(season, category_code, group_code, round_number)")
 
     cursor.execute("PRAGMA table_info(validation_logs)")
     if "validation_source" not in {row[1] for row in cursor.fetchall()}:
