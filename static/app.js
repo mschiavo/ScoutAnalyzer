@@ -314,9 +314,10 @@ function setupEventListeners() {
 
   // Modal Audit
   btnOpenAuditModal.addEventListener("click", () => {
+    if (pendingBulkUploadReviews && !confirm("Ci sono associazioni in attesa nella pagina Caricamento da Calendario. Vuoi annullarle e iniziare un nuovo caricamento?")) return;
+    if (pendingBulkUploadReviews) cancelBulkUploadReview();
     auditModal.classList.add("open");
     auditStatus.innerHTML = "";
-    pendingBulkUploadReviews = null;
     btnRunAudit.textContent = "Prepara associazioni";
     if (auditFileInput) auditFileInput.value = "";
     if (state.currentUser?.role === "SUPER_SCOUT") auditFilePathInput.value = "";
@@ -325,15 +326,14 @@ function setupEventListeners() {
   btnCancelAudit.addEventListener("click", () => auditModal.classList.remove("open"));
   btnRunAudit.addEventListener("click", () => {
     if (auditFileInput && auditFileInput.files && auditFileInput.files.length > 0) {
-      if (pendingBulkUploadReviews) commitBulkUploadReviews();
-      else uploadAndAuditFiles(auditFileInput.files);
+      uploadAndAuditFiles(auditFileInput.files);
     } else if (state.currentUser?.role === "SUPER_SCOUT") {
       auditStatus.textContent = "Seleziona uno o più file .dvw dal tuo dispositivo.";
     } else {
       runAuditFile();
     }
   });
-  auditStatus.addEventListener("change", event => {
+  document.getElementById("calendar-bulk-review").addEventListener("change", event => {
     if (event.target.matches(".bulk-review-fixture, .bulk-review-side, .bulk-review-replace")) {
       if (event.target.matches(".bulk-review-fixture, .bulk-review-side")) {
         const row = event.target.closest(".bulk-upload-review-item");
@@ -341,6 +341,10 @@ function setupEventListeners() {
       }
       updateBulkReviewWarnings();
     }
+  });
+  document.getElementById("calendar-bulk-review").addEventListener("click", event => {
+    if (event.target.closest("#btn-confirm-bulk-upload")) commitBulkUploadReviews();
+    if (event.target.closest("#btn-cancel-bulk-upload")) cancelBulkUploadReview();
   });
   if (auditFileInput) {
     auditFileInput.addEventListener("change", (e) => {
@@ -1006,7 +1010,7 @@ async function uploadAndAuditFiles(fileList) {
   const category = document.getElementById("upload-categoria").value || "B1F";
   const group = document.getElementById("upload-girone").value.trim() || "B";
   const round = String(Number(document.getElementById("upload-giornata").value.trim() || "1"));
-  auditStatus.innerHTML = '<span style="color:#38bdf8;">⏳ Leggo i file e preparo le associazioni...</span>';
+  auditStatus.innerHTML = loadingMarkup(`Lettura di ${files.length} file e preparazione delle associazioni...`);
   try {
     const query = new URLSearchParams({ season, category, group, round_number: round });
     const fixtureResponse = await authFetch(`/api/calendar/fixtures?${query}`);
@@ -1017,7 +1021,7 @@ async function uploadAndAuditFiles(fileList) {
     const items = [];
     for (let index = 0; index < files.length; index++) {
       const file = files[index];
-      auditStatus.innerHTML = `<span style="color:#38bdf8;">⏳ Analisi file ${index + 1}/${files.length}: <b>${escapeHtml(file.name)}</b></span>`;
+      auditStatus.innerHTML = loadingMarkup(`Lettura file ${index + 1}/${files.length}: ${escapeHtml(file.name)}`);
       const formData = new FormData();
       formData.append("file", file);
       const response = await authFetch("/api/audit/preview", { method: "POST", body: formData });
@@ -1027,12 +1031,42 @@ async function uploadAndAuditFiles(fileList) {
       items.push({ file, preview, fixtureId: proposed.fixtureId, side: proposed.side });
     }
     pendingBulkUploadReviews = { items, fixtures, season, category, group, round };
-    renderBulkUploadReview();
-    btnRunAudit.textContent = "Conferma associazioni e carica";
+    auditStatus.innerHTML = "";
+    auditModal.classList.remove("open");
+    btnRunAudit.disabled = false;
+    btnRunAudit.textContent = "Prepara associazioni";
+    await openCalendarBulkReview();
   } catch (error) {
     auditStatus.innerHTML = `<div class="error-tag">${escapeHtml(error.message)}</div>`;
     btnRunAudit.disabled = false;
+    btnRunAudit.textContent = "Prepara associazioni";
   }
+}
+
+function loadingMarkup(message) {
+  return `<span class="inline-loader" role="status"><span class="loading-spinner" aria-hidden="true"></span><span>${message}</span></span>`;
+}
+
+async function openCalendarBulkReview() {
+  switchView("calendar-upload");
+  await loadCalendarCompetitions();
+  const competitionSelect = document.getElementById("calendar-competition-select");
+  const targetCompetition = { season: pendingBulkUploadReviews.season, category_code: pendingBulkUploadReviews.category, group_code: pendingBulkUploadReviews.group };
+  const option = [...competitionSelect.options].find(item => {
+    try { return JSON.stringify(JSON.parse(item.value)) === JSON.stringify(targetCompetition); } catch { return false; }
+  });
+  if (option) {
+    competitionSelect.value = option.value;
+    await loadCalendarRounds();
+    const roundSelect = document.getElementById("calendar-round-select");
+    if ([...roundSelect.options].some(item => item.value === String(Number(pendingBulkUploadReviews.round)))) {
+      roundSelect.value = String(Number(pendingBulkUploadReviews.round));
+    }
+    const fixtures = await loadCalendarFixtures();
+    if (fixtures?.length) pendingBulkUploadReviews.fixtures = fixtures;
+  }
+  renderBulkUploadReview();
+  document.getElementById("calendar-bulk-review").scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
 function normalizedName(value) {
@@ -1071,8 +1105,10 @@ function proposeFixtureAndSide(filename, preview, fixtures) {
 function renderBulkUploadReview() {
   const plan = pendingBulkUploadReviews;
   if (!plan) return;
+  const review = document.getElementById("calendar-bulk-review");
+  review.hidden = false;
   const fixtureOptions = plan.fixtures.map(fixture => `<option value="${fixture.id}">${escapeHtml(fixture.home_name)} – ${escapeHtml(fixture.away_name)}${fixture.scheduled_date ? ` · ${escapeHtml(fixture.scheduled_date)}` : ""}</option>`).join("");
-  auditStatus.innerHTML = `<div class="bulk-upload-review">
+  review.innerHTML = `<div class="bulk-upload-review">
     <h4>Verifica l'associazione di ogni file</h4>
     <p>Le proposte sono modificabili. Le sostituzioni archiviano il file precedente; gli slot dell'altro scout restano intatti.</p>
     <div class="bulk-upload-review-list">${plan.items.map((item, index) => {
@@ -1090,8 +1126,9 @@ function renderBulkUploadReview() {
       </article>`;
     }).join("")}</div>
     <p class="bulk-review-summary">Sono stati letti ${plan.items.length} file. Nessuna gara è stata ancora modificata.</p>
+    <div class="bulk-review-actions"><button id="btn-cancel-bulk-upload" class="btn btn-secondary">Annulla</button><button id="btn-confirm-bulk-upload" class="btn btn-primary">Conferma associazioni e carica</button></div>
   </div>`;
-  auditStatus.querySelectorAll(".bulk-upload-review-item").forEach((row, index) => {
+  review.querySelectorAll(".bulk-upload-review-item").forEach((row, index) => {
     const item = plan.items[index];
     row.querySelector(".bulk-review-fixture").value = item.fixtureId ? String(item.fixtureId) : "";
     row.querySelector(".bulk-review-side").value = item.side;
@@ -1102,7 +1139,8 @@ function renderBulkUploadReview() {
 function updateBulkReviewWarnings() {
   if (!pendingBulkUploadReviews) return;
   const targets = new Map();
-  const rows = [...auditStatus.querySelectorAll(".bulk-upload-review-item")];
+  const review = document.getElementById("calendar-bulk-review");
+  const rows = [...review.querySelectorAll(".bulk-upload-review-item")];
   rows.forEach(row => {
     const fixtureId = row.querySelector(".bulk-review-fixture").value;
     const side = row.querySelector(".bulk-review-side").value;
@@ -1120,10 +1158,19 @@ function updateBulkReviewWarnings() {
       warning.classList.add("is-error");
       return;
     }
+    if (state.currentUser?.role !== "ADMIN") {
+      const teamId = side === "HOME" ? fixture?.home_team_id : fixture?.away_team_id;
+      if (!teamId || !(state.currentUser?.team_ids || []).map(Number).includes(Number(teamId))) {
+        warning.textContent = "Il tuo profilo non è abilitato a caricare per questa squadra.";
+        warning.classList.add("is-error");
+        return;
+      }
+    }
     const key = `${fixtureId}:${side}`;
     if (targets.has(key)) {
       warning.textContent = "Più file sono assegnati allo stesso slot.";
       warning.classList.add("is-error");
+      return;
     } else targets.set(key, row);
     if (matchId) {
       const currentReplace = row.querySelector(".bulk-review-replace");
@@ -1136,7 +1183,8 @@ function updateBulkReviewWarnings() {
 
 async function commitBulkUploadReviews() {
   if (!pendingBulkUploadReviews) return;
-  const rows = [...auditStatus.querySelectorAll(".bulk-upload-review-item")];
+  const review = document.getElementById("calendar-bulk-review");
+  const rows = [...review.querySelectorAll(".bulk-upload-review-item")];
   const assignments = rows.map((row, index) => ({
     row,
     item: pendingBulkUploadReviews.items[index],
@@ -1151,22 +1199,26 @@ async function commitBulkUploadReviews() {
     if (seen.has(targetKey)) { alert("Due file non possono essere caricati nello stesso slot dello stesso lotto."); return; }
     seen.add(targetKey);
     const fixture = pendingBulkUploadReviews.fixtures.find(item => String(item.id) === assignment.fixtureId);
+    const assignedTeamId = assignment.side === "HOME" ? fixture.home_team_id : fixture.away_team_id;
+    if (state.currentUser?.role !== "ADMIN" && (!assignedTeamId || !(state.currentUser?.team_ids || []).map(Number).includes(Number(assignedTeamId)))) {
+      alert(`Il tuo profilo non è abilitato a caricare il file ${assignment.item.file.name} per questa squadra.`);
+      return;
+    }
     const matchId = assignment.side === "HOME" ? fixture.home_match_id : fixture.away_match_id;
     if (matchId && !assignment.replace) { alert(`Lo slot scelto per ${assignment.item.file.name} è già occupato: seleziona Sostituisci file.`); return; }
   }
-  const summary = assignments.map(({ item, fixtureId, side, replace }) => {
-    const fixture = pendingBulkUploadReviews.fixtures.find(entry => String(entry.id) === fixtureId);
-    return `${item.file.name} → ${fixture.home_name} – ${fixture.away_name} (${side === "HOME" ? "casa" : "ospite"})${replace ? " [sostituzione]" : ""}`;
-  }).join("\n");
-  if (!confirm(`Confermi queste associazioni e il caricamento?\n\n${summary}`)) return;
-
-  btnRunAudit.disabled = true;
+  const confirmButton = document.getElementById("btn-confirm-bulk-upload");
+  const cancelButton = document.getElementById("btn-cancel-bulk-upload");
+  confirmButton.disabled = true;
+  cancelButton.disabled = true;
+  review.querySelectorAll("select, input").forEach(input => { input.disabled = true; });
   let success = 0;
   let lastMatchId = null;
   const errors = [];
   for (let index = 0; index < assignments.length; index++) {
     const assignment = assignments[index];
-    auditStatus.innerHTML = `<span style="color:#38bdf8;">⏳ Importazione ${index + 1}/${assignments.length}: ${escapeHtml(assignment.item.file.name)}</span>`;
+    document.getElementById("calendar-upload-status").innerHTML = loadingMarkup(`Importazione ${index + 1}/${assignments.length}: ${escapeHtml(assignment.item.file.name)}`);
+    review.querySelector(".bulk-review-summary").textContent = `Importazione ${index + 1} di ${assignments.length} in corso...`;
     const formData = new FormData();
     formData.append("file", assignment.item.file);
     formData.append("replace_existing", String(assignment.replace));
@@ -1181,10 +1233,18 @@ async function commitBulkUploadReviews() {
     }
   }
   pendingBulkUploadReviews = null;
-  btnRunAudit.disabled = false;
-  btnRunAudit.textContent = "Prepara associazioni";
-  auditStatus.innerHTML = `<div class="bulk-upload-results">${success} file caricati; ${errors.length} errori.${errors.map(error => `<p class="error-tag">${escapeHtml(error)}</p>`).join("")}<p>I file sono importati e in attesa di validazione.</p></div>`;
+  review.innerHTML = `<div class="bulk-upload-results"><strong>Caricamento completato</strong><p>${success} file caricati; ${errors.length} errori.</p>${errors.map(error => `<p class="error-tag">${escapeHtml(error)}</p>`).join("")}<p>${success ? "I file caricati sono in attesa di validazione." : "Nessun file è stato importato."}</p><button class="btn btn-secondary" id="btn-close-bulk-results">Chiudi riepilogo</button></div>`;
+  document.getElementById("calendar-upload-status").textContent = "Caricamento massivo terminato.";
+  document.getElementById("btn-close-bulk-results").addEventListener("click", () => { review.hidden = true; review.innerHTML = ""; });
+  await loadCalendarFixtures();
   await loadMatches(lastMatchId);
+}
+
+function cancelBulkUploadReview() {
+  pendingBulkUploadReviews = null;
+  const review = document.getElementById("calendar-bulk-review");
+  review.hidden = true;
+  review.innerHTML = "";
 }
 
 async function runAuditFile() {
@@ -2197,7 +2257,7 @@ async function loadCalendarCompetitions() {
   const select = document.getElementById("calendar-competition-select");
   const previous = select.value;
   const status = document.getElementById("calendar-upload-status");
-  status.textContent = "Carico le competizioni disponibili...";
+  status.innerHTML = loadingMarkup("Carico le competizioni disponibili...");
   document.getElementById("btn-calendar-sync").style.display = state.currentUser?.role === "ADMIN" ? "" : "none";
   try {
     const response = await authFetch("/api/calendar/competitions");
@@ -2229,6 +2289,7 @@ async function loadCalendarRounds() {
     grid.innerHTML = '<p class="empty-state">Seleziona un campionato e una giornata.</p>';
     return;
   }
+  document.getElementById("calendar-upload-status").innerHTML = loadingMarkup("Carico le giornate...");
   const query = new URLSearchParams({ season: competition.season, category: competition.category_code, group: competition.group_code });
   try {
     const response = await authFetch(`/api/calendar/rounds?${query}`);
@@ -2249,12 +2310,12 @@ async function loadCalendarFixtures() {
   const competition = selectedCalendarCompetition();
   const round = document.getElementById("calendar-round-select").value;
   const grid = document.getElementById("calendar-fixtures-grid");
-  if (!competition || !round) return;
+  if (!competition || !round) return [];
   const query = new URLSearchParams({
     season: competition.season, category: competition.category_code,
     group: competition.group_code, round_number: round
   });
-  grid.innerHTML = '<p class="empty-state">Caricamento gare...</p>';
+  grid.innerHTML = `<p class="empty-state">${loadingMarkup("Caricamento gare...")}</p>`;
   try {
     const response = await authFetch(`/api/calendar/fixtures?${query}`);
     if (!response.ok) throw new Error(await parseErrorResponse(response, "Impossibile caricare le gare"));
@@ -2262,7 +2323,7 @@ async function loadCalendarFixtures() {
     document.getElementById("calendar-upload-status").textContent = `${fixtures.length} gare in giornata.`;
     if (!fixtures.length) {
       grid.innerHTML = '<p class="empty-state">Nessuna gara presente per questa giornata.</p>';
-      return;
+      return fixtures;
     }
     const allowed = new Set((state.currentUser?.team_ids || []).map(Number));
     const isAdmin = state.currentUser?.role === "ADMIN";
@@ -2289,16 +2350,20 @@ async function loadCalendarFixtures() {
         ${renderSlot(fixture, "AWAY", fixture.away_name, fixture.away_match_id, fixture.away_filename, fixture.away_team_id)}
       </div>
     </article>`).join("");
+    return fixtures;
   } catch (error) {
     grid.innerHTML = `<p class="error-tag">${escapeHtml(error.message)}</p>`;
+    return [];
   }
 }
 
 async function syncCalendarFeeds() {
   const button = document.getElementById("btn-calendar-sync");
   const status = document.getElementById("calendar-upload-status");
+  const originalLabel = button.innerHTML;
   button.disabled = true;
-  status.textContent = "Aggiornamento calendari in corso...";
+  button.innerHTML = `<span class="button-loader"><span class="loading-spinner" aria-hidden="true"></span>Aggiornamento...</span>`;
+  status.innerHTML = loadingMarkup("Aggiornamento dei calendari in corso...");
   try {
     const response = await authFetch("/api/admin/calendar/sync", { method: "POST" });
     if (!response.ok) throw new Error(await parseErrorResponse(response, "Sincronizzazione non riuscita"));
@@ -2310,6 +2375,7 @@ async function syncCalendarFeeds() {
     status.textContent = error.message;
   } finally {
     button.disabled = false;
+    button.innerHTML = originalLabel;
   }
 }
 
@@ -2324,7 +2390,10 @@ async function handleCalendarSlotFileChange(event) {
   let replaceExisting = Boolean(existingMatchId);
   if (replaceExisting && !confirm(`Lo slot ${side === "HOME" ? "casa" : "ospite"} contiene già un file. Vuoi sostituirlo? Il file precedente sarà conservato nel backup.`)) return;
   const status = document.getElementById("calendar-upload-status");
-  status.textContent = `Importazione di ${file.name}...`;
+  status.innerHTML = loadingMarkup(`Importazione di ${escapeHtml(file.name)}...`);
+  input.disabled = true;
+  const label = input.parentElement.querySelector(".calendar-upload-label");
+  if (label) label.textContent = "Importazione in corso…";
   const formData = new FormData();
   formData.append("file", file);
   formData.append("replace_existing", String(replaceExisting));
@@ -2343,6 +2412,8 @@ async function handleCalendarSlotFileChange(event) {
     await loadCalendarFixtures();
   } catch (error) {
     status.textContent = error.message;
+    input.disabled = false;
+    if (label) label.textContent = existingMatchId ? "↻ Ricarica file" : "＋ Carica file";
   }
 }
 
@@ -2354,7 +2425,7 @@ function switchView(viewName) {
   }
   if (selected === "admin-matches") renderAdminMatchesFullTable();
   if (selected === "admin-anomalies") renderAdminAnomaliesTable();
-  if (selected === "calendar-upload") loadCalendarCompetitions();
+  if (selected === "calendar-upload" && !pendingBulkUploadReviews) loadCalendarCompetitions();
   if (selected === "admin-rosters") renderAdminRosters();
 }
 window.switchView = switchView;
