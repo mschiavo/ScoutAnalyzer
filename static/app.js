@@ -2086,15 +2086,18 @@ async function renderAdminMatchesFullTable() {
   }
 }
 
+function normalizeMatchRound(value) {
+  const number = Number(value);
+  return value !== null && value !== undefined && value !== "" && Number.isFinite(number)
+    ? String(number)
+    : String(value ?? "");
+}
+
 function populateAdminMatchFilters(matches, filterIds = adminMatchFilterIds) {
   const [roundId, teamId, categoryId, groupId] = filterIds;
   const previous = Object.fromEntries(filterIds.map(id => [id, document.getElementById(id).value]));
-  const normalizeRound = value => {
-    const number = Number(value);
-    return value !== null && value !== undefined && value !== "" && Number.isFinite(number) ? String(number) : String(value ?? "");
-  };
   const options = {
-    [roundId]: [...new Set(matches.map(match => normalizeRound(match.giornata)).filter(Boolean))]
+    [roundId]: [...new Set(matches.map(match => normalizeMatchRound(match.giornata)).filter(Boolean))]
       .sort((a, b) => Number(a) - Number(b)).map(value => [value, `Giornata ${value.padStart(2, "0")}`]),
     [categoryId]: [...new Set(matches.map(match => match.categoria).filter(Boolean))]
       .sort((a, b) => String(a).localeCompare(String(b))).map(value => [String(value), String(value)]),
@@ -2136,13 +2139,9 @@ function getFilteredAdminMatches(filterIds = adminMatchFilterIds) {
   const category = document.getElementById(categoryId).value;
   const group = document.getElementById(groupId).value;
   const anomalies = document.getElementById(anomaliesId).value;
-  const normalizeRound = value => {
-    const number = Number(value);
-    return value !== null && value !== undefined && value !== "" && Number.isFinite(number) ? String(number) : String(value ?? "");
-  };
 
   return adminMatchesFullRows.filter(match => {
-    if (round !== "all" && normalizeRound(match.giornata) !== round) return false;
+    if (round !== "all" && normalizeMatchRound(match.giornata) !== round) return false;
     if (category !== "all" && String(match.categoria ?? "") !== category) return false;
     if (group !== "all" && String(match.girone ?? "") !== group) return false;
     if (team !== "all") {
@@ -2175,7 +2174,7 @@ function renderAdminMatchesFullRows() {
     const tr = document.createElement("tr");
     const logsColor = (match.logs_count || 0) > 0 ? "#f87171" : "#10b981";
     tr.innerHTML = `
-      <td>${match.giornata === null || match.giornata === undefined || match.giornata === "" ? "—" : escapeHtml(normalizeRound(match.giornata).padStart(2, "0"))}</td>
+      <td>${match.giornata === null || match.giornata === undefined || match.giornata === "" ? "—" : escapeHtml(normalizeMatchRound(match.giornata).padStart(2, "0"))}</td>
       <td>${escapeHtml(match.categoria || "—")}</td>
       <td>${escapeHtml(match.girone || "—")}</td>
       <td><strong>${escapeHtml(match.home_name || match.home_code || "-")}</strong></td>
