@@ -16,6 +16,18 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
+$gitExe = (Get-Command git.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source
+if (-not $gitExe) {
+    $forkGitRoot = Join-Path $env:LOCALAPPDATA 'Fork\git'
+    if (Test-Path -LiteralPath $forkGitRoot) {
+        $gitExe = Get-ChildItem -LiteralPath $forkGitRoot -Directory |
+            Sort-Object Name -Descending |
+            ForEach-Object { Join-Path $_.FullName 'cmd\git.exe' } |
+            Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } |
+            Select-Object -First 1
+    }
+}
+if (-not $gitExe) { throw 'git.exe non trovato. Installa Git o aggiungilo al PATH.' }
 $tempDir = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString())
 $remoteDir = $null
 $sshOptions = @('-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10')
@@ -149,7 +161,7 @@ try {
         'static', 'scripts/migrate_sqlite_to_postgres.py'
     )
     # Read the current working files, including changes that have not been committed.
-    $files = @(git -C $repo -c core.quotePath=false ls-files --cached --others --exclude-standard -- $runtimePaths)
+    $files = @(& $gitExe -C $repo -c core.quotePath=false ls-files --cached --others --exclude-standard -- $runtimePaths)
     if ($LASTEXITCODE -ne 0) { throw 'Lettura dei file del progetto non riuscita.' }
     $files = @($files | Sort-Object -Unique | Where-Object {
         ($_ -notlike 'static/*' -or $_ -match '\.(html|css|js|mjs|svg|png|jpe?g|webp|gif|ico|woff2?)$') -and
