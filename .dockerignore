@@ -7,5 +7,6 @@ scoutanalyzer.db*
 **/__pycache__/
 .pytest_cache/
 .venv/
+venv/
 *.zip
 *.tar.gz

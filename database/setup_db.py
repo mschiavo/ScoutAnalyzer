@@ -323,6 +323,14 @@ def create_database(db_path: Optional[str] = None):
     conn = sqlite3.connect(target_db)
     cursor = conn.cursor()
     cursor.executescript(SCHEMA_DDL)
+    cursor.execute("""CREATE TABLE IF NOT EXISTS team_stat_selections (
+        team_id INTEGER NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
+        game_key TEXT NOT NULL, ignored INTEGER NOT NULL CHECK(ignored IN (0, 1)),
+        match_id INTEGER REFERENCES matches(id) ON DELETE SET NULL,
+        file_hash TEXT, filename TEXT, scout_author TEXT,
+        confirmed_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        confirmed_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        PRIMARY KEY (team_id, game_key))""")
     migrate_super_scout_role_constraint(conn)
 
     cursor.execute("PRAGMA table_info(teams)")

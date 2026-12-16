@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>ScoutAnalyzer 3000 - Volleyball Scout & Lineup Auditor</title>
-  <link rel="stylesheet" href="/static/style.css?v=3000.24">
+  <link rel="stylesheet" href="/static/style.css?v=3000.25">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🏐</text></svg>">
 </head>
 <body>
@@ -80,6 +80,21 @@
       </div>
     </header>
 
+    <div class="workspace-shell">
+      <aside class="side-nav" id="side-nav" aria-label="Navigazione principale">
+        <button id="side-toggle" class="side-toggle" type="button" aria-expanded="true" aria-label="Chiudi menu">☰ <span>Menu</span></button>
+        <div class="side-group"><button class="side-heading" type="button" data-side-view="admin-matches">Gare</button><button type="button" data-side-view="admin-matches">Elenco gare</button><button type="button" data-side-view="calendar-upload" data-side-upload>Carica scout</button></div>
+        <div class="side-group"><button class="side-heading" type="button" data-side-view="team-stats">Statistiche</button><button type="button" data-side-view="team-stats">Per squadra</button></div>
+        <div class="side-group" data-side-admin><button class="side-heading" type="button" data-side-view="admin-rosters">Squadre e roster</button></div>
+        <div class="side-group" data-side-admin><div class="side-heading">Amministrazione</div><button type="button" data-side-view="admin-anomalies">Anomalie gare</button><button type="button" data-side-action="btn-open-users-modal">Utenti</button><button type="button" data-side-action="btn-open-rules-modal">Regole validazione</button><button type="button" data-side-action="btn-open-logins-modal">Log accessi</button><button type="button" data-side-action="btn-open-teams">Squadre</button><button type="button" data-side-view="timecode-alignment">Allineamento</button></div>
+      </aside>
+      <div class="workspace-main">
+    <section id="view-team-stats" class="app-view team-stats-view" style="display:none">
+      <div class="team-stats-heading"><div><p class="eyebrow">Statistiche</p><h2>Statistiche per squadra</h2><p>Riepilogo delle atlete dalle gare selezionate</p></div><div class="team-stats-controls"><label for="stats-team">Squadra</label><select id="stats-team"><option value="">Seleziona una squadra</option></select><button id="stats-edit" type="button" class="btn btn-secondary" disabled>Modifica selezione</button></div></div>
+      <div class="stats-summary" id="stats-summary">Seleziona una squadra per scegliere gli scout.</div>
+      <div class="stats-table-scroll" tabindex="0" aria-label="Tabella statistiche, scorrimento orizzontale"><table class="stats-table"><thead id="stats-head"></thead><tbody id="stats-body"></tbody></table></div>
+      <p class="stats-note">Per il libero, “Set titolare” indica i set con almeno un ingresso in campo.</p>
+    </section>
     <!-- VISTA 1: DASHBOARD PRINCIPALE -->
     <div id="view-dashboard" class="app-view active">
       <!-- MATCH SUMMARY BAR -->
@@ -914,9 +929,10 @@
         </div>
       </div>
     </div>
-  </div>
+  </div></div></div>
 
-  <script src="/static/app.js?v=3000.35"></script>
+  <div class="modal-backdrop" id="stats-modal"><div class="modal-box modal-large stats-modal-box" role="dialog" aria-modal="true" aria-labelledby="stats-modal-title"><div class="modal-header"><h2 id="stats-modal-title">Scout da usare</h2><button id="stats-close" type="button" class="btn btn-secondary">Chiudi</button></div><div class="modal-body"><p id="stats-remaining" role="status"></p><div id="stats-game-list"></div><p id="stats-error" role="alert"></p><div class="modal-footer"><button id="stats-save" type="button" class="btn btn-primary" disabled>Salva e calcola</button></div></div></div></div>
+  <script src="/static/app.js?v=3000.37"></script>
 </body>
 </html>
 

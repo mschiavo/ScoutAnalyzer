@@ -119,6 +119,7 @@ const btnQuickDeleteMatch = document.getElementById("btn-quick-delete-match");
 // --- INITIALIZATION ---
 document.addEventListener("DOMContentLoaded", () => {
   setupEventListeners();
+  setupTeamStats();
   checkAuth();
   fetchVersion();
 });
@@ -271,6 +272,10 @@ function updateUserInterfaceForRole() {
   document.getElementById("audit-local-path-controls").style.display = role === "SUPER_SCOUT" ? "none" : "";
   document.getElementById("audit-preset-links").style.display = role === "SUPER_SCOUT" ? "none" : "";
   if (!canUpload) btnOpenAuditModal.style.display = "none";
+  document.querySelectorAll('[data-side-admin]').forEach(el => { el.style.display = role === 'ADMIN' ? '' : 'none'; });
+  document.querySelectorAll('[data-side-upload]').forEach(el => { el.style.display = canUpload ? '' : 'none'; });
+  document.getElementById('btn-admin-revalidate-all').style.display = role === 'ADMIN' ? '' : 'none';
+  document.getElementById('btn-clear-all-matches-page').style.display = role === 'ADMIN' ? '' : 'none';
 }
 
 // --- SETUP EVENT LISTENERS ---
@@ -2418,7 +2423,7 @@ async function handleCalendarSlotFileChange(event) {
 }
 
 function switchView(viewName) {
-  const views = ["dashboard", "admin-matches", "admin-anomalies", "calendar-upload", "admin-rosters", "admin-roster-detail", "timecode-alignment"];
+  const views = ["dashboard", "admin-matches", "admin-anomalies", "calendar-upload", "admin-rosters", "admin-roster-detail", "timecode-alignment", "team-stats"];
   const selected = views.includes(viewName) ? viewName : "dashboard";
   for (const view of views) {
     document.getElementById(`view-${view}`).style.display = view === selected ? "flex" : "none";
@@ -2427,8 +2432,83 @@ function switchView(viewName) {
   if (selected === "admin-anomalies") renderAdminAnomaliesTable();
   if (selected === "calendar-upload" && !pendingBulkUploadReviews) loadCalendarCompetitions();
   if (selected === "admin-rosters") renderAdminRosters();
+  document.querySelectorAll('[data-side-view]').forEach(button => button.classList.toggle('active',
+    (button.dataset.sideView === selected && (!button.classList.contains('side-heading') || selected === 'admin-rosters')) ||
+    (selected === 'dashboard' && button.classList.contains('side-heading') && button.textContent.trim() === 'Gare')));
+  if (selected === 'team-stats') loadStatsTeams();
 }
 window.switchView = switchView;
+
+let statsGames = [];
+function setupTeamStats() {
+  document.getElementById('side-toggle').addEventListener('click', () => {
+    const nav = document.getElementById('side-nav');
+    nav.classList.toggle('collapsed');
+    const expanded = !nav.classList.contains('collapsed');
+    document.getElementById('side-toggle').setAttribute('aria-expanded', String(expanded));
+    document.getElementById('side-toggle').setAttribute('aria-label', expanded ? 'Chiudi menu' : 'Apri menu');
+  });
+  document.querySelectorAll('[data-side-view]').forEach(button => button.addEventListener('click', () => switchView(button.dataset.sideView)));
+  document.querySelectorAll('[data-side-action]').forEach(button => button.addEventListener('click', () => document.getElementById(button.dataset.sideAction).click()));
+  document.getElementById('stats-team').addEventListener('change', async () => {
+    document.getElementById('stats-edit').disabled = !document.getElementById('stats-team').value;
+    if (document.getElementById('stats-team').value) await openStatsChoices();
+  });
+  document.getElementById('stats-edit').addEventListener('click', openStatsChoices);
+  document.getElementById('stats-close').addEventListener('click', () => document.getElementById('stats-modal').classList.remove('open'));
+  document.getElementById('stats-game-list').addEventListener('change', updateStatsRemaining);
+  document.getElementById('stats-save').addEventListener('click', saveStatsChoices);
+}
+async function loadStatsTeams() {
+  const select = document.getElementById('stats-team');
+  if (select.options.length > 1) return;
+  const res = await authFetch('/api/team-stats/teams');
+  if (!res.ok) return;
+  for (const team of await res.json()) select.add(new Option(team.name, team.id));
+}
+async function openStatsChoices() {
+  const teamId = document.getElementById('stats-team').value;
+  if (!teamId) return;
+  const res = await authFetch(`/api/team-stats/${teamId}/games`);
+  if (!res.ok) { document.getElementById('stats-summary').textContent = await parseErrorResponse(res, 'Errore caricamento gare'); return; }
+  statsGames = await res.json();
+  document.getElementById('stats-error').textContent = '';
+  const list = document.getElementById('stats-game-list');
+  list.innerHTML = statsGames.length ? statsGames.map((game, index) => {
+    const selected = game.choice;
+    const options = game.observations.map(o => `<label><input type="radio" name="stats-choice-${index}" value="${o.id}" ${selected === o.id ? 'checked' : ''}> ${escapeHtml(o.filename)} · ${o.side === 'HOME' ? 'casa' : 'ospite'} · ${escapeHtml(o.author || 'rilevatore sconosciuto')}</label>`).join('');
+    return `<div class="stats-game"><div class="stats-game-title">${escapeHtml(game.home)} – ${escapeHtml(game.away)} <small>${game.date ? escapeHtml(game.date) : game.round ? `Giornata ${game.round}` : 'Data non disponibile'}</small></div>${game.ambiguous ? '<p class="ambiguous">Più rilevazioni dello stesso lato: verifica la gara prima di scegliere.</p>' : ''}${options}<label><input type="radio" name="stats-choice-${index}" value="ignore" ${selected === 'ignore' ? 'checked' : ''}> Ignora gara</label></div>`;
+  }).join('') : '<p>Nessuna gara con DVW caricato.</p>';
+  document.getElementById('stats-modal').classList.add('open');
+  updateStatsRemaining();
+}
+function updateStatsRemaining() {
+  const remaining = statsGames.filter((_, i) => !document.querySelector(`input[name="stats-choice-${i}"]:checked`)).length;
+  document.getElementById('stats-remaining').textContent = `${remaining} gare da decidere su ${statsGames.length}`;
+  document.getElementById('stats-save').disabled = remaining > 0;
+}
+async function saveStatsChoices() {
+  const teamId = document.getElementById('stats-team').value;
+  const choices = statsGames.map((game, i) => {
+    const value = document.querySelector(`input[name="stats-choice-${i}"]:checked`)?.value;
+    const observation = game.observations.find(o => String(o.id) === value);
+    return {key: game.key, ignore: value === 'ignore', match_id: observation?.id ?? null, file_hash: observation?.hash ?? null};
+  });
+  const res = await authFetch(`/api/team-stats/${teamId}/choices`, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({choices})});
+  if (!res.ok) { document.getElementById('stats-error').textContent = await parseErrorResponse(res, 'Selezione non valida'); return; }
+  document.getElementById('stats-modal').classList.remove('open');
+  renderStatsTable(await res.json());
+}
+function renderStatsTable(data) {
+  document.getElementById('stats-summary').textContent = `${data.included} gare incluse · ${data.ignored} gare ignorate · ${data.total_sets} set disputati`;
+  const head = document.getElementById('stats-head');
+  head.innerHTML = `<tr><th class="athlete" rowspan="2">Atleta</th><th colspan="3">Gare</th><th colspan="3">Set titolare</th><th colspan="3">Set subentrata</th><th colspan="7">Ricezione</th><th colspan="6">Battute</th><th colspan="6">Attacco</th><th colspan="6">Muro</th></tr><tr>${['Entrata','Totali','%','Titolare','Totali','%','Subentrata','Totali','%','Totale','#','+','!','-','/','=',' #','+','!','-','/','=',' #','+','!','-','/','=',' #','+','!','-','/','='].map(x=>`<th>${x.trim()}</th>`).join('')}</tr>`;
+  const evalCells = skill => {
+    if (!skill) return '<td></td>'.repeat(6);
+    return ['#','+','!','-','/','='].map(ev => { const count=skill.counts[ev]||0; return `<td>${count ? `${count} (${Math.round(1000*count/skill.total)/10}%)` : ''}</td>`; }).join('');
+  };
+  document.getElementById('stats-body').innerHTML = data.players.length ? data.players.map(p => `<tr><td class="athlete">${escapeHtml(p.name)} <span class="role">${escapeHtml(p.role)}</span></td><td>${p.games}</td><td>${data.included}</td><td>${p.games_pct}%</td><td>${p.starter}</td><td>${data.total_sets}</td><td>${p.starter_pct}%</td>${p.role === 'L' ? '<td></td><td></td><td></td>' : `<td>${p.substitute}</td><td>${data.total_sets}</td><td>${p.substitute_pct}%</td>`}<td>${p.skills.R.total || ''}</td>${evalCells(p.skills.R)}${p.role === 'L' ? '<td></td>'.repeat(18) : ['S','A','B'].map(s=>evalCells(p.skills[s])).join('')}</tr>`).join('') : `<tr><td colspan="35">${data.included ? 'Nessuna atleta nel roster' : 'Nessuna gara inclusa'}</td></tr>`;
+}
 
 function openMatchInDashboard(matchId) {
   switchView("dashboard");
@@ -2561,9 +2641,7 @@ function renderAdminMatchesFullRows() {
       <td style="text-align: center;"><b style="color: ${logsColor};">${match.logs_count || 0}</b></td>
       <td style="text-align: center; white-space: nowrap;">
         <button class="btn btn-primary btn-sm" onclick="openMatchInDashboard(${match.id})">👁️ Apri</button>
-        <button class="btn btn-secondary btn-sm" onclick="reloadMatchFile(${match.id})">📤 Ricarica file</button>
-        <button class="btn btn-secondary btn-sm" id="btn-reval-${match.id}" onclick="revalidateMatchFromAdmin(${match.id})">🔄 Valida Gara</button>
-        <button class="btn btn-danger btn-sm" onclick="deleteMatch(${match.id}, '${escapeHtml(match.match_code)}')">🗑️ Elimina</button>
+        ${state.currentUser?.role === 'ADMIN' ? `<button class="btn btn-secondary btn-sm" onclick="reloadMatchFile(${match.id})">📤 Ricarica file</button><button class="btn btn-secondary btn-sm" id="btn-reval-${match.id}" onclick="revalidateMatchFromAdmin(${match.id})">🔄 Valida Gara</button><button class="btn btn-danger btn-sm" onclick="deleteMatch(${match.id}, '${escapeHtml(match.match_code)}')">🗑️ Elimina</button>` : ''}
       </td>
     `;
     tr.title = `Nome file: ${match.source_filename || `${match.match_code}.dvw`}`;

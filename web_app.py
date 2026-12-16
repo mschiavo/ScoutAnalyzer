@@ -8,6 +8,7 @@ from fastapi.responses import FileResponse, RedirectResponse
 
 from src.api.routes import router as api_router
 from src.api.admin_routes import admin_router
+from src.api.team_stats import router as team_stats_router
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -74,6 +75,7 @@ async def add_no_cache_header(request, call_next):
 # Inclusione delle rotte API
 app.include_router(api_router)
 app.include_router(admin_router)
+app.include_router(team_stats_router)
 
 @app.get("/api/version")
 def get_app_version():

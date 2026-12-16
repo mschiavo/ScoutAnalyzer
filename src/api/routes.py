@@ -389,6 +389,10 @@ async def upload_fixture_scout_file(
             raise HTTPException(status_code=400, detail=f"File DVW non leggibile: {error}") from error
 
     teams = parsed.get("teams", {})
+    try:
+        IngestionManager.validate_formations(parsed)
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
     home_label, away_label = teams.get("home_name") or teams.get("home_code"), teams.get("away_name") or teams.get("away_code")
     expected_names = {_normalize_calendar_team(fixture["home_name"]), _normalize_calendar_team(fixture["away_name"])}
     parsed_names = {_normalize_calendar_team(home_label), _normalize_calendar_team(away_label)}

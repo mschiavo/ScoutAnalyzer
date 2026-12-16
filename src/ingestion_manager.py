@@ -37,6 +37,8 @@ class IngestionManager:
                    create_new=False, replace_match_id=None, file_hash=None, save_file=None,
                    fixture_id=None, scout_side=None, resolved_team_ids=None, defer_validation=False) -> Dict[str, Any]:
         """Ingestione completa dei dati nel database con persistenza delle validazioni sintattiche."""
+        if parsed_data.get('teams'):
+            self.validate_formations(parsed_data)
         conn = get_db_connection(self.db_path)
         cursor = conn.cursor()
 
@@ -294,6 +296,18 @@ class IngestionManager:
             raise e
         finally:
             conn.close()
+
+    @staticmethod
+    def validate_formations(parsed_data):
+        played = {s['set_number'] for s in parsed_data.get('sets', [])
+                  if s.get('home_score') is not None and s.get('away_score') is not None}
+        played.update(e.get('set_number') for e in parsed_data.get('events', []) if e.get('skill'))
+        for number in sorted(n for n in played if n is not None):
+            events = [e for e in parsed_data.get('events', []) if e.get('set_number') == number]
+            if not all(any(len(e.get(f'{side}_lineup') or []) >= 6 and
+                           all(x is not None for x in e[f'{side}_lineup'][:6]) for e in events)
+                       for side in ('home', 'away')):
+                raise ValueError(f'Set {number}: formazione iniziale mancante o incompleta.')
 
     def _find_duplicate_matches(self, cursor, home_id, away_id, round_number, scope):
         cursor.execute("""
