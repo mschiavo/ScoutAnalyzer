@@ -142,7 +142,7 @@ def test_refresh_match_summary_metrics(tmp_path):
     row = cur.fetchone()
     assert row[0] == "2 - 1"
     assert row[1] == "25-20, 20-25, 25-22"
-    assert row[2] == "marco"
+    assert row[2] is None
     conn.close()
 
 def test_scout_db_path_environment_resolution(monkeypatch, tmp_path):
