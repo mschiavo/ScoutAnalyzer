@@ -86,6 +86,22 @@ def test_new_import_keeps_both_files_even_when_names_match(admin_client, tmp_pat
     assert {row["scout_author"] for row in admin_client.get("/api/matches").json()} == {"Rilevatore_b1fb_26_s"}
 
 
+def test_scout_reference_follows_original_name_through_replacement(admin_client):
+    original = upload(admin_client, "&05_GPS-VOL_Vicenza_b1fb_26_s.dvw")
+    assert original.status_code == 200
+    match_id = original.json()["match_id"]
+    content = b"[3MATCH]\n15/10/2026;20.30.00;2026/2027;Campionato;updated;\n[3TEAMS]\nGPS26;Home Team;0;;;;;\nVOL26;Away Team;0;;;;;\n[3SET]\nTrue;25-20;22;\n"
+    replacement = admin_client.post(f"/api/admin/matches/{match_id}/reload",
+                                    files={"file": ("&05_GPS-VOL_NuovaUtenza_b1fb_26_s.dvw", content, "text/plain")})
+    assert replacement.status_code == 200, replacement.text
+    assert replacement.json()["match_id"] == match_id
+    with closing(get_db_connection()) as db:
+        row = db.execute("SELECT source_match_code, match_code, storage_path FROM matches WHERE id=?", (match_id,)).fetchone()
+        assert row[0] == "&05_GPS-VOL_NuovaUtenza_b1fb_26_s"
+        assert row[2].endswith(".dvw")
+    assert admin_client.get("/api/matches").json()[0]["scout_author"] == "NuovaUtenza_b1fb_26_s"
+
+
 def test_roster_download_backup_soft_delete_and_reactivation(admin_client, tmp_path, monkeypatch):
     match = upload(admin_client, "&04_GPS-VOL_Delebio_b1fb_26_s.dvw").json()
     with closing(get_db_connection()) as db:

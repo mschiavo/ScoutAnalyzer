@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>ScoutAnalyzer 3000 - Volleyball Scout & Lineup Auditor</title>
-  <link rel="stylesheet" href="/static/style.css?v=3000.30">
+  <link rel="stylesheet" href="/static/style.css?v=3000.31">
   <link rel="stylesheet" href="/static/vendor/tabler/tabler.min.css?v=1.8.1">
   <link rel="stylesheet" href="/static/tabler-theme.css?v=1">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🏐</text></svg>">
@@ -44,14 +44,6 @@
         </div>
       </div>
       <div class="header-actions">
-        <div class="select-wrapper">
-          <label for="match-select">Partita:</label>
-          <select id="match-select">
-            <option value="">Caricamento partite...</option>
-          </select>
-          <button id="btn-quick-delete-match" class="btn btn-danger btn-icon-only" title="Elimina la partita attualmente selezionata" style="display: none; padding: 6px 10px; font-size: 0.85rem;">🗑️</button>
-        </div>
-
         <!-- USER BADGE & LOGOUT -->
         <div class="user-badge" id="user-badge">
           <span class="user-icon">👤</span>
@@ -64,7 +56,7 @@
     <div class="workspace-shell">
       <aside class="side-nav" id="side-nav" aria-label="Navigazione principale">
         <button id="side-toggle" class="side-toggle" type="button" aria-expanded="true" aria-label="Chiudi menu">☰ <span>Menu</span></button>
-        <div class="side-group"><button class="side-heading" type="button" aria-expanded="false">Gare</button><div class="side-items"><button type="button" data-side-view="dashboard">Dettaglio partita</button><button id="btn-open-matches-modal" type="button" data-side-view="admin-matches">Elenco gare</button><button id="btn-open-calendar-upload" type="button" data-side-view="calendar-upload" data-side-upload>Caricamento da calendario</button><button id="btn-open-audit-modal" type="button" data-side-upload>Importa file .DVW</button></div></div>
+        <div class="side-group"><button class="side-heading" type="button" aria-expanded="false">Gare</button><div class="side-items"><button type="button" data-side-view="dashboard">Dettaglio gara</button><button id="btn-open-matches-modal" type="button" data-side-view="admin-matches">Elenco gare</button><button id="btn-open-calendar-upload" type="button" data-side-view="calendar-upload" data-side-upload>Caricamento da calendario</button><button id="btn-open-audit-modal" type="button" data-side-upload>Importa file .DVW</button></div></div>
         <div class="side-group"><button class="side-heading" type="button" aria-expanded="false">Statistiche</button><div class="side-items"><button type="button" data-side-view="team-stats">Per squadra</button><button type="button" data-side-view="zone-analysis">Analisi per zone</button></div></div>
         <div class="side-group" data-side-admin><button class="side-heading" type="button" aria-expanded="false">Squadre e roster</button><div class="side-items"><button id="btn-open-rosters" type="button" data-side-view="admin-rosters">Gestione roster</button><button id="btn-open-teams" type="button">Gestione squadre</button></div></div>
         <div class="side-group" data-side-admin><button class="side-heading" type="button" aria-expanded="false">Amministrazione</button><div class="side-items"><button id="btn-open-anomalies-page" type="button" data-side-view="admin-anomalies">Anomalie gare</button><button id="btn-open-users-modal" type="button">Gestione utenti</button><button id="btn-open-rules-modal" type="button">Regole validazione</button><button id="btn-open-logins-modal" type="button">Log accessi IP</button></div></div>
@@ -84,6 +76,7 @@
     </section>
     <!-- VISTA 1: DASHBOARD PRINCIPALE -->
     <div id="view-dashboard" class="app-view active">
+      <div class="dashboard-match-select select-wrapper"><label for="match-select">Partita:</label><select id="match-select"><option value="">Caricamento partite...</option></select><button id="btn-quick-delete-match" class="btn btn-danger btn-icon-only" title="Elimina la partita attualmente selezionata" style="display:none;padding:6px 10px;font-size:.85rem">🗑️</button></div>
       <!-- MATCH SUMMARY BAR -->
       <section class="match-summary-bar" id="match-summary-bar">
       <div class="team-block home-team">
@@ -921,7 +914,7 @@
 
   <div class="modal-backdrop" id="stats-modal"><div class="modal-box modal-large stats-modal-box" role="dialog" aria-modal="true" aria-labelledby="stats-modal-title"><div class="modal-header"><h2 id="stats-modal-title">Scout da usare</h2><button id="stats-close" type="button" class="btn btn-secondary">Chiudi</button></div><div class="modal-body"><p id="stats-remaining" role="status"></p><div id="stats-game-list"></div><p id="stats-error" role="alert"></p><div class="modal-footer"><button id="stats-save" type="button" class="btn btn-primary" disabled>Salva e calcola</button></div></div></div></div>
   <script src="/static/vendor/tabler/tabler.min.js?v=1.8.1"></script>
-  <script src="/static/app.js?v=3000.42"></script>
+  <script src="/static/app.js?v=3000.43"></script>
   <script src="/static/tabler-ui.js?v=1"></script>
 </body>
 </html>

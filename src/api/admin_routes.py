@@ -734,7 +734,7 @@ def revalidate_single_match(match_id: int, reactivate_rosters: bool = False,
             m.home_sets_won, m.away_sets_won, m.final_score, m.set_scores,
             (SELECT COUNT(*) FROM match_sets ms
              WHERE ms.match_id = m.id AND ms.home_score IS NOT NULL AND ms.away_score IS NOT NULL) AS sets_count,
-            m.events_count, m.logs_count, m.scout_author,
+            m.events_count, m.logs_count, m.scout_author, m.storage_path,
             ht.code as home_code, ht.name as home_name,
             at.code as away_code, at.name as away_name
         FROM matches m
@@ -749,7 +749,7 @@ def revalidate_single_match(match_id: int, reactivate_rosters: bool = False,
 
     match_data = dict(m_row)
     from src.db import scout_filename_metadata
-    _, match_data["scout_author"] = scout_filename_metadata(match_data.get("match_code"))
+    _, match_data["scout_author"] = scout_filename_metadata(match_data.get("match_code"), match_data.get("storage_path"))
     match_data["scout_author"] = match_data["scout_author"] or "—"
     return {
         "status": "SUCCESS",

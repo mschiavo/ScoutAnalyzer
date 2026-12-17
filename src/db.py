@@ -17,14 +17,21 @@ except ImportError:
 logger = logging.getLogger(__name__)
 
 
-def scout_filename_metadata(match_code: str):
-    """Return round and the strictly encoded scout account suffix, if present."""
-    stem = os.path.splitext(os.path.basename(match_code or ""))[0]
-    match = re.fullmatch(
-        r"&(\d+)_([A-Za-z0-9]+)-([A-Za-z0-9]+)_([A-Za-z0-9]+_[A-Za-z0-9]+_\d{2,4}_s)",
-        stem,
-    )
-    return (int(match[1]), match[4]) if match else (None, None)
+def scout_filename_metadata(match_code: str, archived_filename: str | None = None):
+    """Return round and account suffix from source name, then archived source name."""
+    def parse(value):
+        stem = os.path.splitext(os.path.basename(value or ""))[0]
+        match = re.fullmatch(
+            r"&(\d+)_([A-Za-z0-9]+)-([A-Za-z0-9]+)_([A-Za-z0-9]+_[A-Za-z0-9]+_\d{2,4}_s)(?:__\d+)?",
+            stem,
+        )
+        return (int(match[1]), match[4]) if match else (None, None)
+
+    result = parse(match_code)
+    if result[1] or not archived_filename:
+        return result
+    fallback = parse(archived_filename)
+    return fallback if fallback[1] else result
 
 DEFAULT_CONFIG_PATH = "config/config.json"
 
@@ -284,11 +291,11 @@ def refresh_match_summary_metrics(cursor: Any, match_id: int) -> Dict[str, Any]:
     Aggiorna home_sets_won, away_sets_won, final_score, set_scores, sets_count,
     events_count, logs_count e scout_author per velocizzare list_matches (zero N+1).
     """
-    cursor.execute("SELECT COALESCE(source_match_code, match_code) FROM matches WHERE id = ?", (match_id,))
+    cursor.execute("SELECT COALESCE(source_match_code, match_code), storage_path FROM matches WHERE id = ?", (match_id,))
     m_row = cursor.fetchone()
     match_code = m_row[0] if m_row else ""
 
-    _, scout_author = scout_filename_metadata(match_code)
+    _, scout_author = scout_filename_metadata(match_code, m_row[1] if m_row else None)
 
     cursor.execute("""
         SELECT set_number, home_score, away_score, winning_team

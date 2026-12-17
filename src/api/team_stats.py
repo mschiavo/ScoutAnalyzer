@@ -36,7 +36,7 @@ def _games(cursor, team_id):
                 home, away, date, round_no = m['home_name'], m['away_name'], m['scheduled_date'], m['giornata']
         else:
             pair = sorted((m['home_team_id'], m['away_team_id']))
-            round_no = m['giornata'] or scout_filename_metadata(m['match_code'])[0]
+            round_no = m['giornata'] or scout_filename_metadata(m['match_code'], m['storage_path'])[0]
             # Without a round/date a pairing is ambiguous: keep each observation separate.
             discriminator = round_no or m['scheduled_date'] or f"single:{m['id']}"
             key = f"import:{pair[0]}:{pair[1]}:{m['audit_scope'] or ''}:{discriminator}"
@@ -44,7 +44,7 @@ def _games(cursor, team_id):
         game = games.setdefault(key, dict(key=key, home=home, away=away, date=date,
                                           round=round_no, observations=[]))
         filename = (m['match_code'] if str(m['match_code']).lower().endswith('.dvw') else f"{m['match_code']}.dvw") if m['match_code'] else str(m['storage_path']).replace('\\', '/').rsplit('/', 1)[-1]
-        _, author = scout_filename_metadata(m['match_code'])
+        _, author = scout_filename_metadata(m['match_code'], m['storage_path'])
         game['observations'].append(dict(id=m['id'], filename=filename,
             side=m['scout_side'] or ('HOME' if m['home_team_id'] == team_id else 'AWAY'),
             author=author or '—', hash=m['file_hash']))

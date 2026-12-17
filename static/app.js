@@ -985,11 +985,11 @@ async function uploadAndAuditFiles(fileList) {
     const items = [];
     for (let index = 0; index < files.length; index++) {
       const file = files[index];
-      auditStatus.innerHTML = loadingMarkup(`Lettura file ${index + 1}/${files.length}: ${escapeHtml(file.name)}`);
+      auditStatus.innerHTML = loadingMarkup(`Lettura file ${index + 1}/${files.length}: ${escapeHtml(scoutReferenceFromFilename(file.name))}`);
       const formData = new FormData();
       formData.append("file", file);
       const response = await authFetch("/api/audit/preview", { method: "POST", body: formData });
-      if (!response.ok) throw new Error(`${file.name}: ${await parseErrorResponse(response, "File DVW non leggibile")}`);
+      if (!response.ok) throw new Error(`${scoutReferenceFromFilename(file.name)}: ${await parseErrorResponse(response, "File DVW non leggibile")}`);
       const preview = await response.json();
       const proposed = proposeFixtureAndSide(file.name, preview, fixtures);
       items.push({ file, preview, fixtureId: proposed.fixtureId, side: proposed.side });
@@ -1080,9 +1080,9 @@ function renderBulkUploadReview() {
       const selectedFixture = plan.fixtures.find(f => String(f.id) === String(suggested));
       const suggestedSide = item.side;
       const slotMatchId = selectedFixture ? (suggestedSide === "HOME" ? selectedFixture.home_match_id : selectedFixture.away_match_id) : null;
-      const currentName = selectedFixture ? (suggestedSide === "HOME" ? selectedFixture.home_filename : selectedFixture.away_filename) : "";
+      const currentName = selectedFixture ? (suggestedSide === "HOME" ? selectedFixture.home_scout_reference : selectedFixture.away_scout_reference) : "";
       return `<article class="bulk-upload-review-item" data-review-index="${index}">
-        <div class="bulk-review-file"><strong>${escapeHtml(item.file.name)}</strong><small>${escapeHtml(item.preview.teams?.home_name || item.preview.teams?.home_code || "?")} – ${escapeHtml(item.preview.teams?.away_name || item.preview.teams?.away_code || "?")}</small></div>
+        <div class="bulk-review-file"><strong>${escapeHtml(scoutReferenceFromFilename(item.file.name))}</strong><small>${escapeHtml(item.preview.teams?.home_name || item.preview.teams?.home_code || "?")} – ${escapeHtml(item.preview.teams?.away_name || item.preview.teams?.away_code || "?")}</small></div>
         <label>Gara<select class="bulk-review-fixture"><option value="">Seleziona gara</option>${fixtureOptions}</select></label>
         <label>Scout di<select class="bulk-review-side"><option value="HOME">Squadra casa</option><option value="AWAY">Squadra ospite</option></select></label>
         <label class="bulk-review-replace-wrap"><input type="checkbox" class="bulk-review-replace" ${slotMatchId ? "" : "disabled"}> Sostituisci file ${slotMatchId ? `(<span>${escapeHtml(currentName || "già presente")}</span>)` : ""}</label>
@@ -1110,7 +1110,7 @@ function updateBulkReviewWarnings() {
     const side = row.querySelector(".bulk-review-side").value;
     const fixture = pendingBulkUploadReviews.fixtures.find(item => String(item.id) === fixtureId);
     const matchId = fixture ? (side === "HOME" ? fixture.home_match_id : fixture.away_match_id) : null;
-    const filename = fixture ? (side === "HOME" ? fixture.home_filename : fixture.away_filename) : "";
+    const filename = fixture ? (side === "HOME" ? fixture.home_scout_reference : fixture.away_scout_reference) : "";
     const replace = row.querySelector(".bulk-review-replace");
     const replaceChecked = Boolean(replace?.checked && matchId);
     row.querySelector(".bulk-review-replace-wrap").innerHTML = `<input type="checkbox" class="bulk-review-replace" ${replaceChecked ? "checked" : ""} ${matchId ? "" : "disabled"}> Sostituisci file${matchId ? ` (${escapeHtml(filename || "già presente")})` : ""}`;
@@ -1158,18 +1158,18 @@ async function commitBulkUploadReviews() {
   }));
   const seen = new Set();
   for (const assignment of assignments) {
-    if (!assignment.fixtureId) { alert(`Seleziona la gara per ${assignment.item.file.name}.`); return; }
+    if (!assignment.fixtureId) { alert(`Seleziona la gara per ${scoutReferenceFromFilename(assignment.item.file.name)}.`); return; }
     const targetKey = `${assignment.fixtureId}:${assignment.side}`;
     if (seen.has(targetKey)) { alert("Due file non possono essere caricati nello stesso slot dello stesso lotto."); return; }
     seen.add(targetKey);
     const fixture = pendingBulkUploadReviews.fixtures.find(item => String(item.id) === assignment.fixtureId);
     const assignedTeamId = assignment.side === "HOME" ? fixture.home_team_id : fixture.away_team_id;
     if (state.currentUser?.role !== "ADMIN" && (!assignedTeamId || !(state.currentUser?.team_ids || []).map(Number).includes(Number(assignedTeamId)))) {
-      alert(`Il tuo profilo non è abilitato a caricare il file ${assignment.item.file.name} per questa squadra.`);
+      alert(`Il tuo profilo non è abilitato a caricare la rilevazione ${scoutReferenceFromFilename(assignment.item.file.name)} per questa squadra.`);
       return;
     }
     const matchId = assignment.side === "HOME" ? fixture.home_match_id : fixture.away_match_id;
-    if (matchId && !assignment.replace) { alert(`Lo slot scelto per ${assignment.item.file.name} è già occupato: seleziona Sostituisci file.`); return; }
+    if (matchId && !assignment.replace) { alert(`Lo slot scelto per ${scoutReferenceFromFilename(assignment.item.file.name)} è già occupato: seleziona Sostituisci file.`); return; }
   }
   const confirmButton = document.getElementById("btn-confirm-bulk-upload");
   const cancelButton = document.getElementById("btn-cancel-bulk-upload");
@@ -1181,7 +1181,7 @@ async function commitBulkUploadReviews() {
   const errors = [];
   for (let index = 0; index < assignments.length; index++) {
     const assignment = assignments[index];
-    document.getElementById("calendar-upload-status").innerHTML = loadingMarkup(`Importazione ${index + 1}/${assignments.length}: ${escapeHtml(assignment.item.file.name)}`);
+    document.getElementById("calendar-upload-status").innerHTML = loadingMarkup(`Importazione ${index + 1}/${assignments.length}: ${escapeHtml(scoutReferenceFromFilename(assignment.item.file.name))}`);
     review.querySelector(".bulk-review-summary").textContent = `Importazione ${index + 1} di ${assignments.length} in corso...`;
     const formData = new FormData();
     formData.append("file", assignment.item.file);
@@ -1193,7 +1193,7 @@ async function commitBulkUploadReviews() {
       success++;
       lastMatchId = data.match_id;
     } catch (error) {
-      errors.push(`${assignment.item.file.name}: ${error.message}`);
+      errors.push(`${scoutReferenceFromFilename(assignment.item.file.name)}: ${error.message}`);
     }
   }
   pendingBulkUploadReviews = null;
@@ -2062,7 +2062,7 @@ async function openTimecodeAlignment() {
   document.getElementById("btn-alignment-download").hidden = true;
   select.replaceChildren();
   state.matches.forEach(match => {
-    const option = new Option(`${match.home_name || match.home_code || "Casa"} - ${match.away_name || match.away_code || "Ospite"} · ${match.match_code}`, String(match.id));
+      const option = new Option(`${match.home_name || match.home_code || "Casa"} - ${match.away_name || match.away_code || "Ospite"}${match.scheduled_date ? ` · ${match.scheduled_date}` : ''}`, String(match.id));
     select.add(option);
   });
   if (state.currentMatchId && state.matches.some(match => String(match.id) === String(state.currentMatchId))) {
@@ -2291,13 +2291,13 @@ async function loadCalendarFixtures() {
     }
     const allowed = new Set((state.currentUser?.team_ids || []).map(Number));
     const isAdmin = state.currentUser?.role === "ADMIN";
-    const renderSlot = (fixture, side, label, matchId, filename, teamId) => {
+    const renderSlot = (fixture, side, label, matchId, scoutReference, teamId) => {
       const loaded = Boolean(matchId);
       const disabled = !isAdmin && (!teamId || !allowed.has(Number(teamId)));
       const inputId = `calendar-file-${fixture.id}-${side}`;
       return `<div class="calendar-scout-slot ${loaded ? "is-loaded" : "is-empty"}">
         <div class="calendar-slot-heading"><strong>${label}</strong>${loaded ? '<span class="calendar-slot-loaded">✓ Caricato</span>' : '<span class="calendar-slot-empty">Da caricare</span>'}</div>
-        ${loaded ? `<div class="calendar-slot-filename" title="${escapeHtml(filename || "")}">${escapeHtml(filename || "File caricato")}</div>` : '<div class="calendar-slot-filename">Nessun file associato</div>'}
+        ${loaded ? `<div class="calendar-slot-filename">${escapeHtml(scoutReference || "—")}</div>` : '<div class="calendar-slot-filename">Nessun file associato</div>'}
         <label class="btn ${loaded ? "btn-secondary" : "btn-primary"} btn-sm calendar-upload-label ${disabled ? "is-disabled" : ""}" for="${inputId}">${loaded ? "↻ Ricarica file" : "＋ Carica file"}</label>
         <input id="${inputId}" class="calendar-slot-file-input" type="file" accept=".dvw" data-fixture-id="${fixture.id}" data-side="${side}" data-existing-match="${matchId || ""}" ${disabled ? "disabled" : ""}>
         ${disabled ? '<small class="calendar-slot-permission">Team non assegnato al tuo profilo</small>' : ""}
@@ -2310,8 +2310,8 @@ async function loadCalendarFixtures() {
         <small>${escapeHtml(fixture.scheduled_date || "Data da definire")}</small>
       </header>
       <div class="calendar-fixture-slots">
-        ${renderSlot(fixture, "HOME", fixture.home_name, fixture.home_match_id, fixture.home_filename, fixture.home_team_id)}
-        ${renderSlot(fixture, "AWAY", fixture.away_name, fixture.away_match_id, fixture.away_filename, fixture.away_team_id)}
+        ${renderSlot(fixture, "HOME", fixture.home_name, fixture.home_match_id, fixture.home_scout_reference, fixture.home_team_id)}
+        ${renderSlot(fixture, "AWAY", fixture.away_name, fixture.away_match_id, fixture.away_scout_reference, fixture.away_team_id)}
       </div>
     </article>`).join("");
     return fixtures;
@@ -2354,7 +2354,7 @@ async function handleCalendarSlotFileChange(event) {
   let replaceExisting = Boolean(existingMatchId);
   if (replaceExisting && !confirm(`Lo slot ${side === "HOME" ? "casa" : "ospite"} contiene già un file. Vuoi sostituirlo? Il file precedente sarà conservato nel backup.`)) return;
   const status = document.getElementById("calendar-upload-status");
-  status.innerHTML = loadingMarkup(`Importazione di ${escapeHtml(file.name)}...`);
+  status.innerHTML = loadingMarkup(`Importazione di ${escapeHtml(scoutReferenceFromFilename(file.name))}...`);
   input.disabled = true;
   const label = input.parentElement.querySelector(".calendar-upload-label");
   if (label) label.textContent = "Importazione in corso…";
@@ -2365,14 +2365,14 @@ async function handleCalendarSlotFileChange(event) {
     let response = await authFetch(`/api/calendar/fixtures/${fixtureId}/${side}/upload`, { method: "POST", body: formData });
     if (response.status === 409) {
       const body = await response.clone().json();
-      if (body.detail?.code === "slot_occupied" && confirm(`È già presente ${body.detail.filename || "un file"}. Vuoi archiviarlo e sostituirlo?`)) {
+      if (body.detail?.code === "slot_occupied" && confirm(`È già presente la rilevazione ${body.detail.scout_reference || "—"}. Vuoi archiviarla e sostituirla?`)) {
         replaceExisting = true;
         formData.set("replace_existing", "true");
         response = await authFetch(`/api/calendar/fixtures/${fixtureId}/${side}/upload`, { method: "POST", body: formData });
       } else throw new Error(body.detail?.message || "Caricamento annullato.");
     }
     if (!response.ok) throw new Error(await parseErrorResponse(response, "Importazione non riuscita"));
-    status.textContent = `File ${file.name} caricato. Analisi anomalie non ancora eseguita.`;
+    status.textContent = `Rilevazione ${scoutReferenceFromFilename(file.name)} caricata. Analisi anomalie non ancora eseguita.`;
     await loadCalendarFixtures();
   } catch (error) {
     status.textContent = error.message;
@@ -2404,10 +2404,22 @@ function switchView(viewName) {
 window.switchView = switchView;
 
 let statsGames = [];
+function scoutReferenceFromFilename(filename) {
+  const basename = String(filename || '').replace(/\\/g, '/').split('/').pop().replace(/\.dvw$/i, '');
+  const match = basename.match(/^&(\d+)_([A-Za-z0-9]+)-([A-Za-z0-9]+)_([A-Za-z0-9]+_[A-Za-z0-9]+_\d{2,4}_s)(?:__\d+)?$/);
+  return match ? match[4] : '—';
+}
 function setupTeamStats() {
   document.querySelectorAll('.side-heading').forEach(heading => heading.addEventListener('click', () => {
+    const nav = document.getElementById('side-nav');
+    const wasCollapsed = nav.classList.contains('collapsed');
+    if (wasCollapsed) {
+      nav.classList.remove('collapsed');
+      document.getElementById('side-toggle').setAttribute('aria-expanded', 'true');
+      document.getElementById('side-toggle').setAttribute('aria-label', 'Chiudi menu');
+    }
     const group = heading.closest('.side-group');
-    const opening = !group.classList.contains('open');
+    const opening = wasCollapsed || !group.classList.contains('open');
     document.querySelectorAll('.side-group').forEach(other => { other.classList.remove('open'); other.querySelector('.side-heading').setAttribute('aria-expanded', 'false'); });
     group.classList.toggle('open', opening);
     heading.setAttribute('aria-expanded', String(opening));
@@ -2532,24 +2544,28 @@ async function loadZoneAnalysis() {
   const courts = document.getElementById('zone-courts');
   courts.className = `zone-courts ${rotated ? 'rotations' : 'total'}`;
   courts.innerHTML = rotated
-    ? [4,3,2,5,6,1].map(n => renderZoneCourt(`P${n}`,data.rotations[String(n)])).join('') + `<p class="zone-undetermined">Rotazione non determinata: ${data.undetermined} attacchi</p>`
+    ? [4,3,2,5,6,1].map(n => renderZoneCourt(`P${n}`,data.rotations[String(n)])).join('')
     : renderZoneCourt('Totale',data.total);
   courts.querySelectorAll('[data-zone-cell]').forEach(button => button.addEventListener('click', () => {
     const key = button.dataset.zoneCell, court = button.dataset.zoneCourt;
     const events = (data.events || []).filter(e => (!rotated || e.rotation === Number(court.slice(1))) && e.category === key);
-    showZoneEvents(`${court} · ${key === 'sets' ? 'Palleggi' : key === 'unknown' ? 'Senza zona' : `Zona ${key}`} · ${events.length} attacchi`, events);
+    showZoneEvents(`${court} · ${key === 'sets' ? 'Palleggi' : key === 'unknown' ? 'Senza zona' : `Zona ${key}`}`, events);
   }));
-  const undetermined = rotated ? data.undetermined_events || [] : [];
-  document.getElementById('zone-undetermined-list').innerHTML = `${undetermined.length} attacchi senza rotazione determinata. <button type="button" id="zone-undetermined-open">Mostra attacchi</button>`;
-  document.getElementById('zone-undetermined-open')?.addEventListener('click', () => showZoneEvents(`Rotazione non determinata · ${undetermined.length} attacchi`, undetermined));
+  const undetermined = data.undetermined_events || [];
+  const summary = document.getElementById('zone-undetermined-list');
+  summary.classList.toggle('has-events', undetermined.length > 0);
+  summary.innerHTML = `Attacchi senza rotazione determinata: ${undetermined.length}${undetermined.length ? ' <button type="button" id="zone-undetermined-open">Mostra attacchi</button>' : ''}`;
+  document.getElementById('zone-undetermined-open')?.addEventListener('click', () => showZoneEvents('Rotazione non determinata', undetermined));
 }
 function showZoneEvents(title, events) {
   let modal = document.getElementById('zone-events-modal');
-  if (!modal) { modal = document.createElement('div'); modal.id='zone-events-modal'; modal.className='modal-backdrop'; modal.innerHTML='<section class="modal-box zone-events-dialog" role="dialog" aria-modal="true" aria-labelledby="zone-events-title"><header><h2 id="zone-events-title"></h2><button type="button" class="btn btn-secondary" data-close>Chiudi</button></header><div class="zone-events-scroll"><table class="stats-table"><thead></thead><tbody></tbody></table></div></section>'; document.body.append(modal); modal.querySelector('[data-close]').onclick=closeZoneEvents; modal.addEventListener('click',e=>{if(e.target===modal)closeZoneEvents();}); modal.addEventListener('keydown',e=>{if(e.key==='Escape')closeZoneEvents();}); }
+  if (!modal) { modal = document.createElement('div'); modal.id='zone-events-modal'; modal.className='modal-backdrop'; modal.innerHTML='<section class="modal-box zone-events-dialog" role="dialog" aria-modal="true" aria-labelledby="zone-events-title"><header class="modal-header zone-dialog-header"><div class="zone-dialog-heading"><h2 id="zone-events-title" class="modal-title"></h2><span class="zone-dialog-count"></span></div><button type="button" class="btn btn-secondary btn-sm" data-close>Chiudi</button></header><div class="modal-body zone-events-scroll"><table class="table table-vcenter stats-table"><thead></thead><tbody></tbody></table></div></section>'; document.body.append(modal); modal.querySelector('[data-close]').onclick=closeZoneEvents; modal.addEventListener('click',e=>{if(e.target===modal)closeZoneEvents();}); modal.addEventListener('keydown',e=>{if(e.key==='Escape')closeZoneEvents();}); }
   modal.querySelector('h2').textContent=title;
+  modal.querySelector('.zone-dialog-count').textContent=`${events.length} attacchi`;
   const undetermined = title.startsWith('Rotazione non determinata');
-  modal.querySelector('thead').innerHTML=`<tr><th>Giornata</th><th>Gara</th><th>Utenza scout</th><th>Set</th><th>Indice [3SCOUT]</th><th>Giocatrice</th><th>Codice</th><th>Valutazione</th>${undetermined?'<th>Causa</th>':''}</tr>`;
-  modal.querySelector('tbody').innerHTML=events.map(e=>`<tr><td>${escapeHtml(String(e.round ?? '—'))}</td><td>${escapeHtml(`${e.home || ''} – ${e.away || ''}`)}</td><td>${escapeHtml(e.scout_user || '—')}</td><td>${escapeHtml(String(e.set_number ?? '—'))}</td><td>${escapeHtml(String(e.event_index ?? '—'))}</td><td>${escapeHtml(e.player || '')}</td><td>${escapeHtml(e.code || '')}</td><td>${escapeHtml(e.evaluation || '')}</td>${undetermined?`<td>${escapeHtml(e.cause || 'Causa non determinabile')}</td>`:''}</tr>`).join('');
+  modal.classList.toggle('zone-events-undetermined', undetermined);
+  modal.querySelector('thead').innerHTML=`<tr><th>Giornata</th><th>Gara</th><th>Utenza scout</th><th>Set</th><th>Indice [3SCOUT]</th><th>Giocatrice</th><th>Codice</th>${undetermined?'<th>Causa</th>':''}</tr>`;
+  modal.querySelector('tbody').innerHTML=events.map(e=>`<tr><td>${escapeHtml(String(e.round ?? '—'))}</td><td>${escapeHtml(`${e.home || ''} – ${e.away || ''}`)}</td><td>${escapeHtml(e.scout_user || '—')}</td><td>${escapeHtml(String(e.set_number ?? '—'))}</td><td>${escapeHtml(String(e.event_index ?? '—'))}</td><td>${escapeHtml(e.player || '')}</td><td>${escapeHtml(e.code || '')}</td>${undetermined?`<td>${escapeHtml(e.cause || 'Causa non determinabile')}</td>`:''}</tr>`).join('');
   modal.dataset.scrollY=String(window.scrollY); modal.dataset.bodyPaddingRight=document.body.style.paddingRight;
   document.documentElement.style.setProperty('--zone-scrollbar-compensation',`${Math.max(0,window.innerWidth-document.documentElement.clientWidth)}px`);
   document.body.classList.add('zone-dialog-open'); modal.classList.add('open'); modal.querySelector('[data-close]').focus();

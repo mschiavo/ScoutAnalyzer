@@ -50,6 +50,8 @@ def test_zone_analysis_from_confirmed_history(tmp_path, monkeypatch):
         event(3,aid2,4,'a',1,'A','#',1)
         event(3,aid2,5,'a',2,'A','+',None, (None,)*6)
         event(3,aid2,6,'a',2,'A','+',2, (2,3,5,4,6,7))  # Setter substitution, now P4.
+        event(3,aid2,7,'a',2,'E','+',None, (1,2,3,5,6,7))
+        event(3,aid2,8,'a',2,'A','#',4, (1,2,3,5,6,7))  # Attack after a non-setter's set.
     app.dependency_overrides[get_current_user] = lambda: User(id=1,username='admin',role='ADMIN')
     try:
         client = TestClient(app)
@@ -59,10 +61,13 @@ def test_zone_analysis_from_confirmed_history(tmp_path, monkeypatch):
                    {'key':games[1]['key'],'match_id':3,'file_hash':'a2'}]
         assert client.post('/api/team-stats/1/choices',json={'choices':choices}).status_code == 200
         data = client.get('/api/team-stats/1/zones/attacks').json()
-        assert data['games'] == 2 and data['total']['attacks'] == 7
+        assert data['games'] == 2 and data['total']['attacks'] == 8
         assert len(data['events']) == data['total']['attacks']
         assert all(event['set_number'] == 1 for event in data['events'])
         assert all(isinstance(event['code'], str) for event in data['events'])
+        assert data['setter_attribution_counts'] == {'setter': 1, 'direct': 1, 'other': 1, 'unknown': 5}
+        assert len([event for event in data['events'] if event['setter_attribution'] == 'direct' and event['set_by_setter']]) == 1
+        assert len([event for event in data['events'] if event['setter_attribution'] == 'setter' and event['set_by_setter']]) == 1
         assert len([event for event in data['events'] if event['category'] == '3']) == data['total']['cells']['3']['count']
         assert len(data['undetermined_events']) == data['undetermined']
         assert data['total']['cells']['8']['count'] == 1
@@ -72,13 +77,17 @@ def test_zone_analysis_from_confirmed_history(tmp_path, monkeypatch):
         assert data['total']['cells']['sets']['count'] == 1
         assert data['total']['cells']['unknown']['count'] == 1
         assert data['total']['cells']['2']['count'] == 1
+        assert data['total']['cells']['4']['count'] == 1
         assert data['undetermined'] == 1
         assert client.get('/api/team-stats/1/zones/attacks?phase=change&setter_sets=true').json()['total']['attacks'] == 1
-        assert client.get('/api/team-stats/1/zones/attacks?phase=break').json()['total']['attacks'] == 5
-        assert client.get('/api/team-stats/1/zones/attacks?setter=setter').json()['total']['attacks'] == 5
+        assert client.get('/api/team-stats/1/zones/attacks?phase=break').json()['total']['attacks'] == 6
+        assert client.get('/api/team-stats/1/zones/attacks?setter=setter').json()['total']['attacks'] == 6
         assert client.get('/api/team-stats/1/zones/attacks?setter=second').json()['total']['attacks'] == 1
-        assert client.get('/api/team-stats/1/zones/attacks?setter_sets=true').json()['total']['attacks'] == 2
-        assert client.get('/api/team-stats/1/zones/attacks?rotations=true').json()['rotations']['1']['attacks'] == 5
+        setter_only = client.get('/api/team-stats/1/zones/attacks?setter_sets=true').json()
+        assert setter_only['total']['attacks'] == 2
+        assert {event['setter_attribution'] for event in setter_only['events']} == {'setter', 'direct'}
+        assert setter_only['setter_attribution_counts'] == data['setter_attribution_counts']
+        assert client.get('/api/team-stats/1/zones/attacks?rotations=true').json()['rotations']['1']['attacks'] == 6
         assert client.get('/api/team-stats/1/zones/attacks?rotations=true').json()['rotations']['4']['attacks'] == 1
         assert client.get('/api/team-stats/1/zones/attacks',params={'games':games[0]['key']}).json()['total']['attacks'] == 2
         assert client.get('/api/team-stats/1/zones/attacks?games=invalid').status_code == 422
@@ -107,4 +116,5 @@ def test_zone_ties_and_zero_denominators():
 
 def test_scout_reference_requires_the_complete_standard_suffix():
     assert scout_filename_metadata('&04_ROT-VOL_Vicenza_b1fb_26_s.dvw') == (4, 'Vicenza_b1fb_26_s')
+    assert scout_filename_metadata('duplicate-import-17', 'dvw/04/&04_ROT-VOL_Vicenza_b1fb_26_s__17.dvw') == (4, 'Vicenza_b1fb_26_s')
     assert scout_filename_metadata('&04_ROT-VOL_uploaded_by_marco.dvw') == (None, None)

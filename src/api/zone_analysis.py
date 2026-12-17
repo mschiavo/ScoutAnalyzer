@@ -48,7 +48,7 @@ def _match_attacks(cursor, match_id, team_id):
     side = "home" if match["home_team_id"] == team_id else "away"
     source_name = match["source_match_code"] or match["match_code"] or ""
     if source_name.lower().endswith(".dvw"): source_name = source_name[:-4]
-    round_no, scout_user = scout_filename_metadata(source_name)
+    round_no, scout_user = scout_filename_metadata(source_name, match["storage_path"])
     round_no = match["giornata"] or round_no
     code = "*" if side == "home" else "a"
     cursor.execute("""SELECT shirt_number,player_code,first_name,last_name,role_code,is_libero
@@ -88,6 +88,10 @@ def _match_attacks(cursor, match_id, team_id):
                 last_set = roster.get(event["shirt_number"], {}).get("role")
                 continue
             if event["skill"] != "A":
+                # The set belongs to the immediately following same-team attack
+                # in this rally sequence; an intervening contact invalidates it.
+                if event["skill"] in ("R", "D", "B", "F", "S"):
+                    last_set = None
                 continue
             player = roster.get(event["shirt_number"], {})
             lineup = {position: event.get(f"{side}_pos{position}") or event.get(f"rotation_pos{position}")
@@ -98,6 +102,9 @@ def _match_attacks(cursor, match_id, team_id):
             rotation = present[0][0] if len(present) == 1 else None
             rotation_cause = ("posizione della palleggiatrice mancante" if not present
                               else "dato di formazione incoerente" if len(present) > 1 else None)
+            direct_setter_attack = player.get("role") == "P" and setter == player.get("id")
+            setter_attribution = ("direct" if direct_setter_attack else "setter" if last_set == "P"
+                                  else "other" if last_set is not None else "unknown")
             zone = event["start_zone"]
             category = ("sets" if player.get("role") == "P" else "3" if player.get("role") == "C"
                         else str(zone) if isinstance(zone, int) and 1 <= zone <= 9 else "unknown")
@@ -109,7 +116,8 @@ def _match_attacks(cursor, match_id, team_id):
                                cause=rotation_cause,
                                player=player.get("name", ""), shirt=event["shirt_number"],
                                code=event.get("extended_code") or "",
-                               set_by_setter=last_set == "P" or (player.get("role") == "P" and setter == player.get("id"))))
+                               setter_attribution=setter_attribution,
+                               set_by_setter=last_set == "P" or direct_setter_attack))
             last_set = None
     return output, setters
 
@@ -144,9 +152,13 @@ def attacks(team_id: int, games: list[str] | None = Query(None), setter: str = "
                     (setter == "all" or event["setter"] == setter) and
                     (phase == "total" or event["phase"] == phase and (phase != "change" or event["first"])) and
                     (reception == "all" or event["reception"] in ({"#", "+"} if reception == "positive" else
-                     {"-", "/"} if reception == "negative" else {reception})) and
-                    (not setter_sets or event["set_by_setter"])]
+                     {"-", "/"} if reception == "negative" else {reception}))]
+        attribution_counts = {kind: sum(event["setter_attribution"] == kind for event in filtered)
+                              for kind in ("setter", "direct", "other", "unknown")}
+        if setter_sets:
+            filtered = [event for event in filtered if event["set_by_setter"]]
         return dict(games=len(chosen), history=len(included), events=filtered, undetermined_events=[e for e in filtered if e["rotation"] is None], setters=[dict(id=k, name=v) for k,v in sorted(setters.items(), key=lambda p:p[1])],
+                    setter_attribution_counts=attribution_counts,
                     total=_metrics(filtered), rotations={str(i): _metrics([e for e in filtered if e["rotation"] == i]) for i in range(1,7)} if rotations else {},
                     undetermined=sum(e["rotation"] is None for e in filtered))
     finally:

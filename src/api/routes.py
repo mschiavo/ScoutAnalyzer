@@ -183,7 +183,7 @@ def list_matches(current_user: User = Depends(get_current_user)):
         m = dict(r)
         m["final_score"] = m.get("final_score") or "0 - 0"
         m["set_scores"] = m.get("set_scores") or "N.D."
-        filename_round, filename_author = scout_filename_metadata(m["match_code"])
+        filename_round, filename_author = scout_filename_metadata(m["match_code"], m.get("storage_path"))
         m["scout_author"] = filename_author or "—"
         stored_filename = str(m.get("storage_path") or "").replace("\\", "/").rsplit("/", 1)[-1]
         fallback_filename = str(m["match_code"] or "")
@@ -283,7 +283,9 @@ def list_calendar_fixtures(season: str, category: str, group: str, round_number:
     cursor.execute("""
         SELECT f.*, ht.code AS home_code, at.code AS away_code,
                hm.id AS home_match_id, hm.storage_path AS home_storage_path,
-               am.id AS away_match_id, am.storage_path AS away_storage_path
+               COALESCE(hm.source_match_code,hm.match_code) AS home_original_code,
+               am.id AS away_match_id, am.storage_path AS away_storage_path,
+               COALESCE(am.source_match_code,am.match_code) AS away_original_code
         FROM calendar_fixtures f
         LEFT JOIN teams ht ON ht.id = f.home_team_id
         LEFT JOIN teams at ON at.id = f.away_team_id
@@ -303,6 +305,9 @@ def list_calendar_fixtures(season: str, category: str, group: str, round_number:
         for side in ("home", "away"):
             path = row.pop(f"{side}_storage_path", None)
             row[f"{side}_filename"] = path.replace("\\", "/").rsplit("/", 1)[-1] if path else None
+            original_code = row.pop(f"{side}_original_code", None)
+            _, reference = scout_filename_metadata(original_code, path)
+            row[f"{side}_scout_reference"] = reference or "—"
     conn.close()
     return rows
 
@@ -367,13 +372,13 @@ async def upload_fixture_scout_file(
     except Exception:
         conn.close()
         raise
-    cursor.execute("SELECT id, storage_path FROM matches WHERE fixture_id = ? AND scout_side = ?", (fixture_id, side))
+    cursor.execute("SELECT id, storage_path, COALESCE(source_match_code,match_code) AS original_code FROM matches WHERE fixture_id = ? AND scout_side = ?", (fixture_id, side))
     existing = cursor.fetchone()
     conn.close()
     if existing and not replace_existing:
         raise HTTPException(status_code=409, detail={
             "code": "slot_occupied", "message": "Questo slot contiene già un file.",
-            "filename": (existing["storage_path"] or "").replace("\\", "/").rsplit("/", 1)[-1],
+            "scout_reference": scout_filename_metadata(existing["original_code"], existing["storage_path"])[1] or "—",
         })
 
     filename = os.path.basename(file.filename or "match.dvw")
@@ -725,9 +730,9 @@ def _scout_reference_for_match(match_id: int) -> str:
     conn = get_db_connection()
     try:
         cursor = conn.cursor()
-        cursor.execute("SELECT COALESCE(source_match_code, match_code) FROM matches WHERE id=?", (match_id,))
+        cursor.execute("SELECT COALESCE(source_match_code, match_code),storage_path FROM matches WHERE id=?", (match_id,))
         row = cursor.fetchone()
-        _, reference = scout_filename_metadata(row[0] if row else "")
+        _, reference = scout_filename_metadata(row[0] if row else "", row[1] if row else None)
         return reference or "—"
     finally:
         conn.close()
