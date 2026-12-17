@@ -90,6 +90,16 @@ def test_admin_matches_page_validation_buttons():
     assert "handleAdminRevalidateAllMatches" in js
     assert "30" in js  # Threshold alert for > 30 matches
 
+
+def test_zone_analysis_phase_labels():
+    with open("static/index.html", "r", encoding="utf-8") as f:
+        html = f.read()
+
+    assert 'name="zone-phase" value="total"' in html
+    assert 'name="zone-phase" value="change"' in html and "Cambio palla" in html
+    assert 'name="zone-phase" value="counterattack"' in html and "Contrattacco" in html
+    assert "Break Point" not in html
+
 def test_dashboard_anomaly_filter_robustness():
     with open("static/app.js", "r", encoding="utf-8") as f:
         js = f.read()

@@ -1,5 +1,6 @@
 """On-demand zone summaries over the confirmed team history."""
 from collections import Counter, defaultdict
+import re
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
@@ -16,6 +17,106 @@ ROLE = {"1": "L", "2": "S", "3": "O", "4": "C", "5": "P"}
 def _role(row):
     value = "L" if row["is_libero"] else row["role_code"]
     return ROLE.get(str(value), value)
+
+
+def _rotation_observation(event, side, roster, lineup_state):
+    """Resolve a rotation from the DVW rotation marker or the live six-player line-up."""
+    marker = event.get(f"{side}_setter_pos")
+    marker = marker if isinstance(marker, int) and 1 <= marker <= 6 else None
+    # *P<n> identifies a setter shirt, not rotation position. The adjacent
+    # position column can still hold the previous/default value at such rows.
+    raw_code = event.get("extended_code") or ""
+    if re.fullmatch(r"(?:\*|a)[pP]\d+(?:>LUP)?", raw_code, re.IGNORECASE):
+        marker = None
+    lineup = [event.get(f"{side}_pos{i}") or event.get(f"rotation_pos{i}") for i in range(1, 7)]
+    if all(shirt is not None for shirt in lineup):
+        lineup_state[side] = lineup
+    elif not any(lineup):
+        lineup = lineup_state.get(side)
+    else:
+        lineup = None
+    positions = [position for position, shirt in enumerate(lineup or [], 1)
+                 if roster.get(shirt, {}).get("role") == "P"]
+    lineup_pos = positions[0] if len(positions) == 1 else None
+    conflict = bool(marker and positions and marker not in positions)
+    if marker:
+        return marker, lineup, conflict, "marcatore DVW" if not conflict else "marcatore DVW; formazione incoerente"
+    if len(positions) == 1:
+        return lineup_pos, lineup, False, "formazione"
+    if len(positions) > 1:
+        return None, lineup, True, "più palleggiatrici nella formazione"
+    return None, lineup, False, "rotazione non ricostruibile"
+
+
+def _next_rotation(position):
+    """Clockwise side-out rotation for the setter's position (1 -> 6 -> 5...)."""
+    return 6 if position == 1 else position - 1
+
+
+def _rally_groups(events):
+    """Use reconstructed actions when present; otherwise preserve full DVW sequences."""
+    current = []
+    current_action = None
+    current_set = None
+
+    def flush():
+        nonlocal current, current_action
+        if current:
+            yield current
+        current, current_action = [], None
+
+    for event in events:
+        action_id = event.get("action_id")
+        set_id = event.get("set_id")
+        if current and (set_id != current_set or action_id != current_action):
+            yield from flush()
+        if not current:
+            current_set = set_id
+            current_action = action_id
+        current.append(event)
+        if action_id is None:
+            raw = event.get("extended_code") or ""
+            if "$$&" in raw or re.fullmatch(r"(?:\*|a)[pP]\d+:\d+", raw):
+                yield from flush()
+    yield from flush()
+
+
+def _rally_winner(rally):
+    winner = next((event.get("winning_team") for event in rally if event.get("winning_team") in ("*", "a")), None)
+    if winner:
+        return winner
+    for event in reversed(rally):
+        raw = event.get("extended_code") or ""
+        if "$$&H" in raw:
+            team = "a" if raw.startswith("a") else "*"
+            if "#" in raw:
+                return team
+            if "=" in raw:
+                return "*" if team == "a" else "a"
+        if re.fullmatch(r"(?:\*|a)[pP]\d+:\d+", raw):
+            return "a" if raw.startswith("a") else "*"
+    return None
+
+
+def _rally_rotation(rally, side, roster):
+    observations = []
+    for event in rally:
+        position, _, conflict, _ = _rotation_observation(event, side, roster, {"home": None, "away": None})
+        observations.append((event, position, conflict))
+    serve_index = next((event["event_index"] for event in rally if event.get("skill") == "S"), None)
+    in_play = [item for item in observations if serve_index is None or item[0]["event_index"] >= serve_index]
+    candidates = [(position, conflict) for _, position, conflict in in_play if position is not None]
+    if candidates:
+        positions = {position for position, _ in candidates}
+        conflict = len(positions) > 1 or any(is_conflict for _, _, is_conflict in in_play)
+        return (next(iter(positions)) if len(positions) == 1 else None), conflict
+    if serve_index is not None:
+        setup = [(position, conflict) for event, position, conflict in observations
+                 if event["event_index"] < serve_index and position is not None]
+        if setup:
+            position, conflict = setup[-1]
+            return position, conflict
+    return None, any(conflict for _, _, conflict in observations)
 
 
 def _metrics(events):
@@ -58,67 +159,98 @@ def _match_attacks(cursor, match_id, team_id):
               for r in cursor.fetchall()}
     setters = {p["id"]: p["name"] for p in roster.values() if p["role"] == "P"}
     rotation_columns = ','.join(f'r.{side}_pos{i} AS rotation_pos{i}' for i in range(1,7))
-    cursor.execute(f"""SELECT e.*,ms.set_number,a.serving_team,{rotation_columns} FROM events e
+    cursor.execute(f"""SELECT e.*,ms.set_number,a.serving_team,a.winning_team,{rotation_columns} FROM events e
         JOIN match_sets ms ON ms.id=e.set_id
         LEFT JOIN actions a ON a.id=e.action_id LEFT JOIN rotations r ON r.id=e.rotation_id
         WHERE e.match_id=? ORDER BY e.set_id,e.event_index""", (match_id,))
     events = [dict(r) for r in cursor.fetchall()]
-    # An action is a rally. An unassigned event cannot inherit another rally's context.
-    groups = defaultdict(list)
-    for event in events:
-        if event["action_id"] is not None:
-            groups[event["action_id"]].append(event)
-        elif event["skill"] == "A" and event["team_code"] == code:
-            groups[("unassigned", event["id"])].append(event)
+    # Prefer the stored action boundaries; imported DVWs without them are grouped
+    # from their score markers so setter and serve contacts remain in the sequence.
     output = []
-    for rally in groups.values():
-        serving = rally[0]["serving_team"]
+    rotation_state = {"home": None, "away": None}
+    lineup_state = {"home": None, "away": None}
+    current_set = None
+    ordered_rallies = _rally_groups(events)
+    for rally in ordered_rallies:
+        if rally[0]["set_id"] != current_set:
+            current_set = rally[0]["set_id"]
+            rotation_state = {"home": None, "away": None}
+            lineup_state = {"home": None, "away": None}
+        serving = next((event["serving_team"] for event in rally if event["serving_team"] in ("*", "a")), None)
+        if serving is None:
+            serving = next((event["team_code"] for event in rally if event["skill"] == "S"), None)
         reception = next((e["evaluation"] for e in rally if e["team_code"] == code and e["skill"] == "R"), None)
         reception_index = next((e["event_index"] for e in rally if e["team_code"] == code and e["skill"] == "R"), None)
-        first_attack = next((e["id"] for e in rally if e["team_code"] == code and e["skill"] == "A"
-                             and reception_index is not None and e["event_index"] > reception_index), None)
-        last_set = None
+        first_attack = (next((e["id"] for e in rally if e["team_code"] == code and e["skill"] == "A"
+                              and reception_index is not None and e["event_index"] > reception_index), None)
+                        if serving != code else None)
+        rally_rotation, rally_conflict = _rally_rotation(rally, side, roster)
+        if rally_rotation is not None:
+            rotation_state[side] = rally_rotation
+        pending_setter_role = None
         for event in rally:
+            for lineup_side in ("home", "away"):
+                _rotation_observation(event, lineup_side, roster if lineup_side == side else {}, lineup_state)
             if event["team_code"] != code:
                 # The ball crossed to the opponent; a former set cannot serve a later attack.
-                if event["skill"] in ("R", "A", "E", "D", "F", "B"):
-                    last_set = None
+                if event["skill"] is not None:
+                    pending_setter_role = None
                 continue
             if event["skill"] == "E":
-                last_set = roster.get(event["shirt_number"], {}).get("role")
+                pending_setter_role = roster.get(event["shirt_number"], {}).get("role")
                 continue
             if event["skill"] != "A":
-                # The set belongs to the immediately following same-team attack
-                # in this rally sequence; an intervening contact invalidates it.
-                if event["skill"] in ("R", "D", "B", "F", "S"):
-                    last_set = None
+                if event["skill"] is not None:
+                    pending_setter_role = None
                 continue
             player = roster.get(event["shirt_number"], {})
-            lineup = {position: event.get(f"{side}_pos{position}") or event.get(f"rotation_pos{position}")
-                      for position in range(1, 7)}
-            present = [(position, roster.get(shirt)) for position, shirt in lineup.items()
+            marker = event.get(f"{side}_setter_pos")
+            marker = marker if isinstance(marker, int) and 1 <= marker <= 6 else None
+            event_lineup = [event.get(f"{side}_pos{position}") or event.get(f"rotation_pos{position}")
+                            for position in range(1, 7)]
+            lineup = event_lineup if all(shirt is not None for shirt in event_lineup) else lineup_state.get(side)
+            present = [(position, roster.get(shirt)) for position, shirt in enumerate(lineup or [], 1)
                        if shirt is not None and roster.get(shirt, {}).get("role") == "P"]
-            setter = present[0][1]["id"] if len(present) == 1 else None
-            rotation = present[0][0] if len(present) == 1 else None
-            rotation_cause = ("posizione della palleggiatrice mancante" if not present
-                              else "dato di formazione incoerente" if len(present) > 1 else None)
+            lineup_rotation = present[0][0] if len(present) == 1 else None
+            if marker:
+                rotation, rotation_source = marker, "marcatore DVW"
+            elif lineup_rotation:
+                rotation, rotation_source = lineup_rotation, "formazione"
+            elif not rally_conflict and rally_rotation:
+                rotation, rotation_source = rally_rotation, "altri eventi dello scambio"
+            else:
+                rotation, rotation_source = rotation_state[side], "stato del set" if rotation_state[side] else None
+            active_setter = next((entry for entry in present if entry[0] == rotation), None)
+            setter = active_setter[1]["id"] if active_setter else None
+            own_conflict = bool(marker and present and not active_setter)
+            rotation_cause = ("marcatore DVW e formazione discordanti" if own_conflict else
+                              "rotazioni discordanti nello scambio" if rally_conflict else
+                              "più palleggiatrici nella formazione" if len(present) > 1 and not active_setter else
+                              "posizione della palleggiatrice non determinabile" if rotation is None else None)
             direct_setter_attack = player.get("role") == "P" and setter == player.get("id")
-            setter_attribution = ("direct" if direct_setter_attack else "setter" if last_set == "P"
-                                  else "other" if last_set is not None else "unknown")
+            setter_attribution = ("direct" if direct_setter_attack else "setter" if pending_setter_role == "P"
+                                  else "other" if pending_setter_role is not None else "unknown")
             zone = event["start_zone"]
             category = ("sets" if player.get("role") == "P" else "3" if player.get("role") == "C"
                         else str(zone) if isinstance(zone, int) and 1 <= zone <= 9 else "unknown")
             output.append(dict(id=event["id"], match_id=match_id, round=round_no, home=match["home_name"], away=match["away_name"],
                                scout_user=scout_user or "—", set_number=event["set_number"],
                                event_index=event["event_index"], category=category, evaluation=event["evaluation"], setter=setter,
-                               rotation=rotation, phase="break" if serving == code else "change" if serving in ("*", "a") else None,
+                               rotation=rotation, phase="change" if event["id"] == first_attack else "counterattack",
                                first=event["id"] == first_attack, reception=reception,
                                cause=rotation_cause,
                                player=player.get("name", ""), shirt=event["shirt_number"],
                                code=event.get("extended_code") or "",
+                               rotation_source=rotation_source,
                                setter_attribution=setter_attribution,
-                               set_by_setter=last_set == "P" or direct_setter_attack))
-            last_set = None
+                               set_by_setter=pending_setter_role == "P" or direct_setter_attack))
+            pending_setter_role = None
+        winning_team = _rally_winner(rally)
+        if winning_team in ("*", "a") and serving in ("*", "a") and winning_team != serving:
+            rotated_side = "home" if winning_team == "*" else "away"
+            old_rotation = rotation_state[rotated_side]
+            if old_rotation is not None:
+                rotation_state[rotated_side] = _next_rotation(old_rotation)
     return output, setters
 
 
@@ -127,7 +259,9 @@ def attacks(team_id: int, games: list[str] | None = Query(None), setter: str = "
             phase: str = "total", reception: str = "all", setter_sets: bool = False,
             rotations: bool = False, user: User = Depends(get_current_user)):
     _access(team_id, user)
-    if phase not in ("total", "change", "break") or reception not in ("all", "#", "+", "!", "-", "/", "=", "positive", "negative"):
+    if phase == "break":
+        raise HTTPException(422, "La fase Break Point è stata sostituita da Contrattacco; seleziona di nuovo la fase")
+    if phase not in ("total", "change", "counterattack") or reception not in ("all", "#", "+", "!", "-", "/", "=", "positive", "negative"):
         raise HTTPException(422, "Filtro non valido")
     if reception != "all" and phase != "change":
         raise HTTPException(422, "La qualità della ricezione richiede Cambio Palla")
@@ -150,14 +284,17 @@ def attacks(team_id: int, games: list[str] | None = Query(None), setter: str = "
             raise HTTPException(422, "Palleggiatrice non presente nello Storico")
         filtered = [event for event in all_events if
                     (setter == "all" or event["setter"] == setter) and
-                    (phase == "total" or event["phase"] == phase and (phase != "change" or event["first"])) and
+                    (phase == "total" or event["phase"] == phase) and
                     (reception == "all" or event["reception"] in ({"#", "+"} if reception == "positive" else
                      {"-", "/"} if reception == "negative" else {reception}))]
         attribution_counts = {kind: sum(event["setter_attribution"] == kind for event in filtered)
                               for kind in ("setter", "direct", "other", "unknown")}
         if setter_sets:
             filtered = [event for event in filtered if event["set_by_setter"]]
-        return dict(games=len(chosen), history=len(included), events=filtered, undetermined_events=[e for e in filtered if e["rotation"] is None], setters=[dict(id=k, name=v) for k,v in sorted(setters.items(), key=lambda p:p[1])],
+        return dict(games=len(chosen), history=len(included), events=filtered, undetermined_events=[e for e in filtered if e["rotation"] is None],
+                    rotation_diagnostics=[dict(round=e["round"], home=e["home"], away=e["away"], set_number=e["set_number"], code=e["code"], cause=e["cause"])
+                                          for e in filtered if e["cause"]],
+                    setters=[dict(id=k, name=v) for k,v in sorted(setters.items(), key=lambda p:p[1])],
                     setter_attribution_counts=attribution_counts,
                     total=_metrics(filtered), rotations={str(i): _metrics([e for e in filtered if e["rotation"] == i]) for i in range(1,7)} if rotations else {},
                     undetermined=sum(e["rotation"] is None for e in filtered))
