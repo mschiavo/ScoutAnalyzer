@@ -5,6 +5,7 @@ from fastapi.testclient import TestClient
 from database.setup_db import create_database
 from src.api.auth import User, get_current_user
 from src.api.zone_analysis import _metrics
+from src.db import scout_filename_metadata
 from web_app import app
 
 
@@ -59,6 +60,11 @@ def test_zone_analysis_from_confirmed_history(tmp_path, monkeypatch):
         assert client.post('/api/team-stats/1/choices',json={'choices':choices}).status_code == 200
         data = client.get('/api/team-stats/1/zones/attacks').json()
         assert data['games'] == 2 and data['total']['attacks'] == 7
+        assert len(data['events']) == data['total']['attacks']
+        assert all(event['set_number'] == 1 for event in data['events'])
+        assert all(isinstance(event['code'], str) for event in data['events'])
+        assert len([event for event in data['events'] if event['category'] == '3']) == data['total']['cells']['3']['count']
+        assert len(data['undetermined_events']) == data['undetermined']
         assert data['total']['cells']['8']['count'] == 1
         assert data['total']['cells']['9']['count'] == 1
         assert data['total']['cells']['7']['count'] == 1
@@ -97,3 +103,8 @@ def test_zone_ties_and_zero_denominators():
     ranked = _metrics(events)
     assert ranked['cells']['7']['highlight'] == 'max'
     assert ranked['cells']['8']['highlight'] == ranked['cells']['sets']['highlight'] == 'min'
+
+
+def test_scout_reference_requires_the_complete_standard_suffix():
+    assert scout_filename_metadata('&04_ROT-VOL_Vicenza_b1fb_26_s.dvw') == (4, 'Vicenza_b1fb_26_s')
+    assert scout_filename_metadata('&04_ROT-VOL_uploaded_by_marco.dvw') == (None, None)

@@ -184,7 +184,7 @@ def list_matches(current_user: User = Depends(get_current_user)):
         m["final_score"] = m.get("final_score") or "0 - 0"
         m["set_scores"] = m.get("set_scores") or "N.D."
         filename_round, filename_author = scout_filename_metadata(m["match_code"])
-        m["scout_author"] = filename_author or m.get("scout_author") or "N.D."
+        m["scout_author"] = filename_author or "—"
         stored_filename = str(m.get("storage_path") or "").replace("\\", "/").rsplit("/", 1)[-1]
         fallback_filename = str(m["match_code"] or "")
         if fallback_filename and not fallback_filename.lower().endswith(".dvw"):
@@ -721,6 +721,18 @@ def _load_match_alignment(match_id: int) -> tuple[str, str, bytes, Dict[str, Any
     return match_code, source_path, source_bytes, analysis
 
 
+def _scout_reference_for_match(match_id: int) -> str:
+    conn = get_db_connection()
+    try:
+        cursor = conn.cursor()
+        cursor.execute("SELECT COALESCE(source_match_code, match_code) FROM matches WHERE id=?", (match_id,))
+        row = cursor.fetchone()
+        _, reference = scout_filename_metadata(row[0] if row else "")
+        return reference or "—"
+    finally:
+        conn.close()
+
+
 @router.get("/timecode-alignment/settings")
 def get_timecode_alignment_settings(current_user: User = Depends(get_current_user)):
     if current_user.role not in ("ADMIN", "SUPER_SCOUT"):
@@ -755,7 +767,7 @@ def preview_timecode_alignment(
     return {
         "match_id": match_id,
         "match_code": match_code,
-        "source_filename": os.path.basename(source_path),
+        "scout_author": _scout_reference_for_match(match_id),
         "rows": analysis["rows"],
         "has_aligned_file": output_exists,
     }
@@ -797,7 +809,7 @@ def apply_timecode_alignment(
     return {
         "status": "SUCCESS",
         "updated_events": updated,
-        "aligned_filename": os.path.basename(output_key),
+        "scout_author": _scout_reference_for_match(match_id),
         "download_url": f"/api/matches/{match_id}/timecode-alignment/download",
     }
 

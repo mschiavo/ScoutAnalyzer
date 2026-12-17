@@ -165,7 +165,7 @@ True;8-5;16-10;21-15;25-22;23;
     assert "final_score" in m
     assert "set_scores" in m
     assert "scout_author" in m
-    assert m["scout_author"].lower() == "marco"
+    assert m["scout_author"] == "—"
     assert "25-20" in m["set_scores"]
     assert "home_sets_won" in m
     assert "away_sets_won" in m

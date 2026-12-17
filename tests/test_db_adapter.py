@@ -136,7 +136,7 @@ def test_refresh_match_summary_metrics(tmp_path):
     assert res["sets_count"] == 3
     assert res["events_count"] == 1
     assert res["logs_count"] == 1
-    assert res["scout_author"] == "marco"
+    assert res["scout_author"] is None
 
     cur.execute("SELECT final_score, set_scores, scout_author FROM matches WHERE id = ?", (match_id,))
     row = cur.fetchone()

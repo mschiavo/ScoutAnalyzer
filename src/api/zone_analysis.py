@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from src.api.auth import User, get_current_user
 from src.api.team_stats import _access, _games
 from src.db import get_db_connection
+from src.db import scout_filename_metadata
 
 router = APIRouter(prefix="/api/team-stats", tags=["Zone analysis"])
 ZONES = tuple(str(i) for i in range(1, 10)) + ("sets", "unknown")
@@ -37,11 +38,18 @@ def _metrics(events):
 
 
 def _match_attacks(cursor, match_id, team_id):
-    cursor.execute("SELECT home_team_id,away_team_id FROM matches WHERE id=?", (match_id,))
+    cursor.execute("""SELECT m.home_team_id,m.away_team_id,COALESCE(m.giornata,cf.round_number) giornata,
+        m.match_code,m.source_match_code,m.storage_path,
+        h.name home_name,a.name away_name FROM matches m JOIN teams h ON h.id=m.home_team_id
+        JOIN teams a ON a.id=m.away_team_id LEFT JOIN calendar_fixtures cf ON cf.id=m.fixture_id WHERE m.id=?""", (match_id,))
     match = cursor.fetchone()
     if not match or team_id not in match:
         return [], {}
     side = "home" if match["home_team_id"] == team_id else "away"
+    source_name = match["source_match_code"] or match["match_code"] or ""
+    if source_name.lower().endswith(".dvw"): source_name = source_name[:-4]
+    round_no, scout_user = scout_filename_metadata(source_name)
+    round_no = match["giornata"] or round_no
     code = "*" if side == "home" else "a"
     cursor.execute("""SELECT shirt_number,player_code,first_name,last_name,role_code,is_libero
         FROM match_roster_players WHERE match_id=? AND team_side=?""", (match_id, code))
@@ -50,7 +58,8 @@ def _match_attacks(cursor, match_id, team_id):
               for r in cursor.fetchall()}
     setters = {p["id"]: p["name"] for p in roster.values() if p["role"] == "P"}
     rotation_columns = ','.join(f'r.{side}_pos{i} AS rotation_pos{i}' for i in range(1,7))
-    cursor.execute(f"""SELECT e.*,a.serving_team,{rotation_columns} FROM events e
+    cursor.execute(f"""SELECT e.*,ms.set_number,a.serving_team,{rotation_columns} FROM events e
+        JOIN match_sets ms ON ms.id=e.set_id
         LEFT JOIN actions a ON a.id=e.action_id LEFT JOIN rotations r ON r.id=e.rotation_id
         WHERE e.match_id=? ORDER BY e.set_id,e.event_index""", (match_id,))
     events = [dict(r) for r in cursor.fetchall()]
@@ -87,12 +96,19 @@ def _match_attacks(cursor, match_id, team_id):
                        if shirt is not None and roster.get(shirt, {}).get("role") == "P"]
             setter = present[0][1]["id"] if len(present) == 1 else None
             rotation = present[0][0] if len(present) == 1 else None
+            rotation_cause = ("posizione della palleggiatrice mancante" if not present
+                              else "dato di formazione incoerente" if len(present) > 1 else None)
             zone = event["start_zone"]
             category = ("sets" if player.get("role") == "P" else "3" if player.get("role") == "C"
                         else str(zone) if isinstance(zone, int) and 1 <= zone <= 9 else "unknown")
-            output.append(dict(category=category, evaluation=event["evaluation"], setter=setter,
+            output.append(dict(id=event["id"], match_id=match_id, round=round_no, home=match["home_name"], away=match["away_name"],
+                               scout_user=scout_user or "—", set_number=event["set_number"],
+                               event_index=event["event_index"], category=category, evaluation=event["evaluation"], setter=setter,
                                rotation=rotation, phase="break" if serving == code else "change" if serving in ("*", "a") else None,
                                first=event["id"] == first_attack, reception=reception,
+                               cause=rotation_cause,
+                               player=player.get("name", ""), shirt=event["shirt_number"],
+                               code=event.get("extended_code") or "",
                                set_by_setter=last_set == "P" or (player.get("role") == "P" and setter == player.get("id"))))
             last_set = None
     return output, setters
@@ -130,7 +146,7 @@ def attacks(team_id: int, games: list[str] | None = Query(None), setter: str = "
                     (reception == "all" or event["reception"] in ({"#", "+"} if reception == "positive" else
                      {"-", "/"} if reception == "negative" else {reception})) and
                     (not setter_sets or event["set_by_setter"])]
-        return dict(games=len(chosen), history=len(included), setters=[dict(id=k, name=v) for k,v in sorted(setters.items(), key=lambda p:p[1])],
+        return dict(games=len(chosen), history=len(included), events=filtered, undetermined_events=[e for e in filtered if e["rotation"] is None], setters=[dict(id=k, name=v) for k,v in sorted(setters.items(), key=lambda p:p[1])],
                     total=_metrics(filtered), rotations={str(i): _metrics([e for e in filtered if e["rotation"] == i]) for i in range(1,7)} if rotations else {},
                     undetermined=sum(e["rotation"] is None for e in filtered))
     finally:

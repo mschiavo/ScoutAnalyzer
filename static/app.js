@@ -2126,7 +2126,7 @@ async function loadTimecodeAlignmentPreview() {
     const data = await response.json();
     if (!response.ok) throw new Error(data.detail || "Analisi non riuscita.");
     renderTimecodeAlignment(data);
-    document.getElementById("alignment-source-label").textContent = `File sorgente: ${data.source_filename} · Gara: ${data.match_code}`;
+    document.getElementById("alignment-source-label").textContent = `Utenza scout: ${data.scout_author || '—'}`;
     document.getElementById("btn-alignment-download").hidden = !data.has_aligned_file;
     document.getElementById("btn-alignment-apply").disabled = false;
     const changedCount = data.rows.filter(row => row.changed).length;
@@ -2177,7 +2177,7 @@ async function applyTimecodeAlignment() {
     const response = await authFetch(`/api/matches/${matchId}/timecode-alignment`, { method: "POST" });
     const result = await response.json();
     if (!response.ok) throw new Error(result.detail || "Creazione del file allineato non riuscita.");
-    const successMessage = `Allineamento applicato: ${result.updated_events} timecode aggiornati. File creato: ${result.aligned_filename}`;
+    const successMessage = `Allineamento applicato: ${result.updated_events} timecode aggiornati. Utenza scout: ${result.scout_author || '—'}`;
     document.getElementById("btn-alignment-download").hidden = false;
     await loadTimecodeAlignmentPreview();
     status.textContent = successMessage;
@@ -2451,7 +2451,7 @@ async function openStatsChoices() {
   const list = document.getElementById('stats-game-list');
   list.innerHTML = statsGames.length ? statsGames.map((game, index) => {
     const selected = game.choice;
-    const options = game.observations.map(o => `<label><input type="radio" name="stats-choice-${index}" value="${o.id}" ${selected === o.id ? 'checked' : ''}> ${escapeHtml(o.filename)} · ${o.side === 'HOME' ? 'casa' : 'ospite'} · ${escapeHtml(o.author || 'rilevatore sconosciuto')}</label>`).join('');
+    const options = game.observations.map(o => `<label title="Utenza scout"><input type="radio" name="stats-choice-${index}" value="${o.id}" ${selected === o.id ? 'checked' : ''}> ${escapeHtml(o.author || '—')}</label>`).join('');
     return `<div class="stats-game"><div class="stats-game-title">${escapeHtml(game.home)} – ${escapeHtml(game.away)} <small>${game.date ? escapeHtml(game.date) : game.round ? `Giornata ${game.round}` : 'Data non disponibile'}</small></div>${game.ambiguous ? '<p class="ambiguous">Più rilevazioni dello stesso lato: verifica la gara prima di scegliere.</p>' : ''}${options}<label><input type="radio" name="stats-choice-${index}" value="ignore" ${selected === 'ignore' ? 'checked' : ''}> Ignora gara</label></div>`;
   }).join('') : '<p>Nessuna gara con DVW caricato.</p>';
   document.getElementById('stats-modal').classList.add('open');
@@ -2499,10 +2499,11 @@ async function loadZoneHistory() {
   document.getElementById('zone-history-count').textContent = zoneGamesLabel(games.filter(game => game.choice !== 'ignore').length);
   await loadZoneAnalysis();
 }
+let zoneCurrentData = null;
 function renderZoneCourt(title, data) {
   const cells = data.cells;
   const pct = value => value == null ? '—' : `${value}%`;
-  const box = (key, label) => `<div class="zone-cell ${cells[key].highlight || ''}"><span class="zone-number">${label}</span><strong>${cells[key].count}</strong><span class="zone-share">${pct(cells[key].distribution)}</span><small>Punto % ${pct(cells[key].point)}</small><small>Efficienza % ${pct(cells[key].efficiency)}</small></div>`;
+  const box = (key, label) => `<button type="button" class="zone-cell ${cells[key].highlight || ''}" data-zone-cell="${key}" data-zone-court="${title}" ${cells[key].count ? '' : 'disabled'} aria-label="${title}, ${label}, ${cells[key].count} attacchi"><span class="zone-number">${label}</span><strong>${cells[key].count}</strong><span class="zone-share">${pct(cells[key].distribution)}</span><small>Punto % ${pct(cells[key].point)}</small><small>Efficienza % ${pct(cells[key].efficiency)}</small></button>`;
   return `<article class="zone-court"><header><h3>${title}</h3><span>${data.attacks} attacchi</span></header><div class="zone-net" aria-label="Rete"></div><div class="zone-grid"><div class="zone-row">${[4,3,2].map(n => box(String(n),n)).join('')}</div><div class="zone-row zone-back">${[7,8,9].map(n => box(String(n),n)).join('')}</div><div class="zone-row">${[5,6,1].map(n => box(String(n),n)).join('')}</div></div><div class="zone-extras">${box('sets','Palleggi')}${box('unknown','Senza zona')}</div></article>`;
 }
 async function loadZoneAnalysis() {
@@ -2520,6 +2521,7 @@ async function loadZoneAnalysis() {
   if (request !== zoneRequestSequence || document.getElementById('zone-team').value !== teamId) return;
   if (!response.ok) { document.getElementById('zone-summary').textContent = await parseErrorResponse(response, 'Analisi non disponibile'); return; }
   const data = await response.json();
+  zoneCurrentData = data;
   const setterSelect = document.getElementById('zone-setter');
   const previous = setterSelect.value;
   setterSelect.replaceChildren(new Option('Tutte','all'));
@@ -2532,7 +2534,25 @@ async function loadZoneAnalysis() {
   courts.innerHTML = rotated
     ? [4,3,2,5,6,1].map(n => renderZoneCourt(`P${n}`,data.rotations[String(n)])).join('') + `<p class="zone-undetermined">Rotazione non determinata: ${data.undetermined} attacchi</p>`
     : renderZoneCourt('Totale',data.total);
+  courts.querySelectorAll('[data-zone-cell]').forEach(button => button.addEventListener('click', () => {
+    const key = button.dataset.zoneCell, court = button.dataset.zoneCourt;
+    const events = (data.events || []).filter(e => (!rotated || e.rotation === Number(court.slice(1))) && e.category === key);
+    showZoneEvents(`${court} · ${key === 'sets' ? 'Palleggi' : key === 'unknown' ? 'Senza zona' : `Zona ${key}`} · ${events.length} attacchi`, events);
+  }));
+  const undetermined = rotated ? data.undetermined_events || [] : [];
+  document.getElementById('zone-undetermined-list').innerHTML = `${undetermined.length} attacchi senza rotazione determinata. <button type="button" id="zone-undetermined-open">Mostra attacchi</button>`;
+  document.getElementById('zone-undetermined-open')?.addEventListener('click', () => showZoneEvents(`Rotazione non determinata · ${undetermined.length} attacchi`, undetermined));
 }
+function showZoneEvents(title, events) {
+  let modal = document.getElementById('zone-events-modal');
+  if (!modal) { modal = document.createElement('div'); modal.id='zone-events-modal'; modal.className='modal-backdrop'; modal.innerHTML='<section class="modal-box zone-events-dialog" role="dialog" aria-modal="true" aria-labelledby="zone-events-title"><header><h2 id="zone-events-title"></h2><button type="button" class="btn btn-secondary" data-close>Chiudi</button></header><div class="zone-events-scroll"><table class="stats-table"><thead></thead><tbody></tbody></table></div></section>'; document.body.append(modal); modal.querySelector('[data-close]').onclick=closeZoneEvents; modal.addEventListener('click',e=>{if(e.target===modal)closeZoneEvents();}); modal.addEventListener('keydown',e=>{if(e.key==='Escape')closeZoneEvents();}); }
+  modal.querySelector('h2').textContent=title;
+  const undetermined = title.startsWith('Rotazione non determinata');
+  modal.querySelector('thead').innerHTML=`<tr><th>Giornata</th><th>Gara</th><th>Utenza scout</th><th>Set</th><th>Indice [3SCOUT]</th><th>Giocatrice</th><th>Codice</th><th>Valutazione</th>${undetermined?'<th>Causa</th>':''}</tr>`;
+  modal.querySelector('tbody').innerHTML=events.map(e=>`<tr><td>${escapeHtml(e.round ?? '—')}</td><td>${escapeHtml(`${e.home || ''} – ${e.away || ''}`)}</td><td>${escapeHtml(e.scout_user || '—')}</td><td>${escapeHtml(e.set_number ?? '—')}</td><td>${escapeHtml(e.event_index ?? '—')}</td><td>${escapeHtml(e.player || '')}</td><td>${escapeHtml(e.code || '')}</td><td>${escapeHtml(e.evaluation || '')}</td>${undetermined?`<td>${escapeHtml(e.cause || 'Causa non determinabile')}</td>`:''}</tr>`).join('');
+  modal.dataset.scrollY=String(window.scrollY); document.body.classList.add('zone-dialog-open'); modal.classList.add('open'); modal.querySelector('[data-close]').focus();
+}
+function closeZoneEvents(){const modal=document.getElementById('zone-events-modal');if(!modal)return;modal.classList.remove('open');document.body.classList.remove('zone-dialog-open');window.scrollTo(0,Number(modal.dataset.scrollY||0));}
 function renderStatsTable(data) {
   document.getElementById('stats-summary').textContent = `${data.included} gare incluse · ${data.ignored} gare ignorate · ${data.total_sets} set disputati`;
   const head = document.getElementById('stats-head');
@@ -2678,7 +2698,6 @@ function renderAdminMatchesFullRows() {
         ${state.currentUser?.role === 'ADMIN' ? `<button class="btn btn-secondary btn-sm" onclick="reloadMatchFile(${match.id})">📤 Ricarica file</button><button class="btn btn-secondary btn-sm" id="btn-reval-${match.id}" onclick="revalidateMatchFromAdmin(${match.id})">🔄 Valida Gara</button><button class="btn btn-danger btn-sm" onclick="deleteMatch(${match.id}, '${escapeHtml(match.match_code)}')">🗑️ Elimina</button>` : ''}
       </td>
     `;
-    tr.title = `Nome file: ${match.source_filename || `${match.match_code}.dvw`}`;
     tbody.appendChild(tr);
   });
 }

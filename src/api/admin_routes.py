@@ -747,11 +747,15 @@ def revalidate_single_match(match_id: int, reactivate_rosters: bool = False,
     if not m_row:
         raise HTTPException(status_code=404, detail=f"Partita {match_id} non trovata.")
 
+    match_data = dict(m_row)
+    from src.db import scout_filename_metadata
+    _, match_data["scout_author"] = scout_filename_metadata(match_data.get("match_code"))
+    match_data["scout_author"] = match_data["scout_author"] or "—"
     return {
         "status": "SUCCESS",
         "match_id": match_id,
         "issues_count": s_res["validation_issues_count"],
-        "match": dict(m_row)
+        "match": match_data
     }
 
 @admin_router.delete("/matches/clear")

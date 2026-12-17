@@ -47,7 +47,7 @@ def _games(cursor, team_id):
         _, author = scout_filename_metadata(m['match_code'])
         game['observations'].append(dict(id=m['id'], filename=filename,
             side=m['scout_side'] or ('HOME' if m['home_team_id'] == team_id else 'AWAY'),
-            author=m['scout_author'] or author, hash=m['file_hash']))
+            author=author or '—', hash=m['file_hash']))
     cursor.execute("SELECT * FROM team_stat_selections WHERE team_id=?", (team_id,))
     saved = {r['game_key']: dict(r) for r in cursor.fetchall()}
     for game in games.values():

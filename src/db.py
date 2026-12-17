@@ -18,8 +18,12 @@ logger = logging.getLogger(__name__)
 
 
 def scout_filename_metadata(match_code: str):
-    """Return the round and sharing account encoded in a standard scout filename."""
-    match = re.fullmatch(r"&(\d+)_([A-Za-z0-9]+)-([A-Za-z0-9]+)_(.+)", match_code or "")
+    """Return round and the strictly encoded scout account suffix, if present."""
+    stem = os.path.splitext(os.path.basename(match_code or ""))[0]
+    match = re.fullmatch(
+        r"&(\d+)_([A-Za-z0-9]+)-([A-Za-z0-9]+)_([A-Za-z0-9]+_[A-Za-z0-9]+_\d{2,4}_s)",
+        stem,
+    )
     return (int(match[1]), match[4]) if match else (None, None)
 
 DEFAULT_CONFIG_PATH = "config/config.json"
@@ -285,14 +289,6 @@ def refresh_match_summary_metrics(cursor: Any, match_id: int) -> Dict[str, Any]:
     match_code = m_row[0] if m_row else ""
 
     _, scout_author = scout_filename_metadata(match_code)
-    if match_code and not scout_author:
-        parts = match_code.split("_")
-        if len(parts) > 1:
-            author_candidate = parts[-1]
-            if author_candidate.lower() == "sync" and len(parts) > 2:
-                author_candidate = parts[-2]
-            if author_candidate and len(author_candidate) <= 30:
-                scout_author = author_candidate
 
     cursor.execute("""
         SELECT set_number, home_score, away_score, winning_team
