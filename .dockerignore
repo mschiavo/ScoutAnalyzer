@@ -8,5 +8,6 @@ scoutanalyzer.db*
 .pytest_cache/
 .venv/
 venv/
+artifacts/
 *.zip
 *.tar.gz
