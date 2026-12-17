@@ -128,3 +128,30 @@ temporary=
 printf 'Backup completato: %s\n' "$archive"
 
 ```
+
+## Handoff sessione · 8 dicembre 2026
+
+### Stato Git al momento della chiusura
+
+- Prima di aggiornare questo handoff, working tree pulita. Alla chiusura resta modificato solo `ScoutAnalyzer-Handoff-Codex.md` con questa nota di ripresa.
+- Branch corrente: `develop`.
+- `develop` è allineato con `origin/develop` al commit `6ecc749` (`Merge branch 'feature/calendar-driven-uploads' into develop`).
+- La funzionalità è stata sviluppata sul branch `feature/calendar-driven-uploads` e integrata in `develop`.
+- Commit principali della funzionalità: `5242531` (`feat: add calendar-driven scout uploads`) e `dfaeb58` (`feat: review bulk scout uploads on calendar page`).
+- Non è stato eseguito un deploy sul NAS dopo queste modifiche.
+
+### Lavoro completato
+
+La pagina **Gestione → Caricamento da Calendario** permette di scegliere competizione e giornata e mostrare le gare con uno slot per lo scout della squadra di casa e uno per quello della squadra ospite. L'admin può sincronizzare i calendari dalla pagina.
+
+Nel caricamento massivo dal popup, dopo la selezione i file vengono letti e associati in via preliminare. Il popup si chiude e il controllo delle associazioni appare nella pagina **Caricamento da Calendario**, sopra le schede delle gare. Da lì si possono correggere gara e lato scout, verificare gli slot occupati, scegliere eventuali sostituzioni e confermare il caricamento. La validazione delle anomalie rimane un passaggio successivo.
+
+Sono stati aggiunti indicatori di caricamento e avanzamento per lettura dei file, sincronizzazione calendario e import singolo o massivo.
+
+### Ripresa
+
+1. Verificare branch e stato Git con `git status --short --branch` e `git log -5 --oneline --decorate`.
+2. Se si vuole provare questa versione sul NAS, `develop` ora contiene il merge. Dal repository locale sul branch `develop` si può lanciare `scripts/deploy_synology.ps1 -Nas slave@192.168.0.27 -PromptForSudo`. Lo script prende i file presenti nella working tree: controllare che sia pulita prima del deploy.
+3. I test automatici e la prova sul NAS non sono stati eseguiti dopo il merge. Verificare il flusso dal popup fino alla conferma nella pagina calendario, inclusi profilo SUPER SCOUT, slot già occupato e sincronizzazione calendario.
+
+Questo handoff è l'aggiornamento più recente per lo stato del progetto e prevale sulle istruzioni di ripresa più vecchie presenti sopra.
