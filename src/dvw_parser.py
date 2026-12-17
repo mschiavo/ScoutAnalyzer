@@ -384,11 +384,11 @@ class DVWParser:
                 if zone_sep_match.group(3):
                     end_subzone = zone_sep_match.group(3).upper()
             else:
-                single_zone = re.search(r"([1-9])([ABCDabcd])?", remaining)
+                # A lone digit is a start zone only in the positional start field.
+                # A later digit may describe the destination; never promote it.
+                single_zone = re.match(r"^~{4}([1-9])(?:~|$)", remaining)
                 if single_zone:
                     start_zone = int(single_zone.group(1))
-                    if single_zone.group(2):
-                        end_subzone = single_zone.group(2).upper()
 
             return {
                 "event_index": event_index,

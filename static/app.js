@@ -40,7 +40,6 @@ const btnLogin = document.getElementById("btn-login");
 const appContainer = document.getElementById("app-container");
 const userDisplay = document.getElementById("user-display");
 const btnLogout = document.getElementById("btn-logout");
-const adminNavGroup = document.getElementById("admin-nav-group");
 const matchSelect = document.getElementById("match-select");
 const homeTeamName = document.getElementById("home-team-name");
 const homeTeamCode = document.getElementById("home-team-code");
@@ -110,7 +109,6 @@ const loginsTbody = document.getElementById("logins-tbody");
 
 // Modals - Admin Matches
 const adminMatchesModal = document.getElementById("admin-matches-modal");
-const btnOpenMatchesModal = document.getElementById("btn-open-matches-modal");
 const btnCloseMatchesModal = document.getElementById("btn-close-matches-modal");
 const adminMatchesTbody = document.getElementById("admin-matches-tbody");
 const btnClearAllMatches = document.getElementById("btn-clear-all-matches");
@@ -246,34 +244,19 @@ function updateUserInterfaceForRole() {
   const role = state.currentUser.role;
   const roleLabel = role === "SUPER_SCOUT" ? "SUPER SCOUT" : role;
   userDisplay.textContent = `${state.currentUser.username} (${roleLabel})`;
-  const adminDropdown = document.getElementById("admin-dropdown-wrapper");
-  const alignmentButton = document.getElementById("btn-open-timecode-alignment");
   const canAlignTimecodes = role === "ADMIN" || role === "SUPER_SCOUT";
   const canUpload = role === "ADMIN" || role === "SUPER_SCOUT";
-  document.querySelectorAll("#admin-dropdown-menu .dropdown-item:not(#btn-open-timecode-alignment)")
-    .forEach(item => { item.style.display = role === "ADMIN" || item.id === "btn-open-calendar-upload" ? "" : "none"; });
-  alignmentButton.style.display = canAlignTimecodes ? "" : "none";
 
   if (role === "ADMIN") {
-    adminNavGroup.style.display = "flex";
-    adminDropdown.style.display = "";
-    btnOpenAuditModal.style.display = "";
     btnQuickDeleteMatch.style.display = state.currentMatchId ? "inline-block" : "none";
-  } else if (role === "SUPER_SCOUT") {
-    adminNavGroup.style.display = "flex";
-    adminDropdown.style.display = "";
-    btnOpenAuditModal.style.display = "";
-    btnQuickDeleteMatch.style.display = "none";
   } else {
-    // Utente SCOUT: accesso in consultazione ai dati assegnati.
-    adminNavGroup.style.display = "none";
     btnQuickDeleteMatch.style.display = "none";
   }
   document.getElementById("audit-local-path-controls").style.display = role === "SUPER_SCOUT" ? "none" : "";
   document.getElementById("audit-preset-links").style.display = role === "SUPER_SCOUT" ? "none" : "";
-  if (!canUpload) btnOpenAuditModal.style.display = "none";
   document.querySelectorAll('[data-side-admin]').forEach(el => { el.style.display = role === 'ADMIN' ? '' : 'none'; });
   document.querySelectorAll('[data-side-upload]').forEach(el => { el.style.display = canUpload ? '' : 'none'; });
+  document.querySelectorAll('[data-side-align]').forEach(el => { el.style.display = canAlignTimecodes ? '' : 'none'; });
   document.getElementById('btn-admin-revalidate-all').style.display = role === 'ADMIN' ? '' : 'none';
   document.getElementById('btn-clear-all-matches-page').style.display = role === 'ADMIN' ? '' : 'none';
 }
@@ -386,7 +369,6 @@ function setupEventListeners() {
     });
   }
 
-  document.getElementById("btn-open-rosters").addEventListener("click", () => switchView("admin-rosters"));
   document.getElementById("btn-open-timecode-alignment").addEventListener("click", openTimecodeAlignment);
   document.getElementById("btn-alignment-back").addEventListener("click", () => switchView("dashboard"));
   document.getElementById("btn-alignment-analyze").addEventListener("click", loadTimecodeAlignmentPreview);
@@ -432,14 +414,11 @@ function setupEventListeners() {
   btnCloseLoginsModal.addEventListener("click", () => adminLoginsModal.classList.remove("open"));
 
   // Admin Matches Navigation & Actions
-  btnOpenMatchesModal.addEventListener("click", () => switchView("admin-matches"));
-  document.getElementById("btn-open-calendar-upload").addEventListener("click", () => switchView("calendar-upload"));
   document.getElementById("btn-calendar-upload-back").addEventListener("click", () => switchView("dashboard"));
   document.getElementById("btn-calendar-sync").addEventListener("click", syncCalendarFeeds);
   document.getElementById("calendar-competition-select").addEventListener("change", loadCalendarRounds);
   document.getElementById("calendar-round-select").addEventListener("change", loadCalendarFixtures);
   document.getElementById("calendar-fixtures-grid").addEventListener("change", handleCalendarSlotFileChange);
-  document.getElementById("btn-open-anomalies-page").addEventListener("click", () => switchView("admin-anomalies"));
   adminMatchFilterIds.forEach(id => {
     document.getElementById(id).addEventListener("change", renderAdminMatchesFullRows);
   });
@@ -451,6 +430,7 @@ function setupEventListeners() {
     document.getElementById(id).addEventListener("change", renderAdminAnomaliesRows);
   });
   document.getElementById("filter-anomaly-severity").addEventListener("change", renderAdminAnomaliesRows);
+  document.getElementById("btn-export-anomalies-md").addEventListener("click", exportAnomaliesMarkdown);
   document.getElementById("btn-reset-anomaly-filters").addEventListener("click", () => {
     adminAnomalyFilterIds.forEach(id => { document.getElementById(id).value = "all"; });
     document.getElementById("filter-anomaly-severity").value = "ALL";
@@ -484,27 +464,6 @@ function setupEventListeners() {
     }
   });
 
-  // Dropdown Gestione Admin
-  const btnAdminDropdown = document.getElementById("btn-admin-dropdown");
-  const adminDropdownMenu = document.getElementById("admin-dropdown-menu");
-  if (btnAdminDropdown && adminDropdownMenu) {
-    btnAdminDropdown.addEventListener("click", (e) => {
-      e.stopPropagation();
-      adminDropdownMenu.classList.toggle("open");
-    });
-
-    document.addEventListener("click", (e) => {
-      if (!e.target.closest("#admin-dropdown-wrapper")) {
-        adminDropdownMenu.classList.remove("open");
-      }
-    });
-
-    adminDropdownMenu.querySelectorAll(".dropdown-item").forEach(item => {
-      item.addEventListener("click", () => {
-        adminDropdownMenu.classList.remove("open");
-      });
-    });
-  }
 }
 
 // --- MATCH DATA API & RENDER ---
@@ -852,13 +811,13 @@ function renderEventsTable() {
     const playerChangeMatch = rawCode.match(/^[*a]c(\d{1,2})[.:](\d{1,2})$/i);
     const rotationMatch = rawCode.match(/^[*a]z(\d+)$/i);
     if (scoreMatch) {
-      codeDisplay = `<span class="badge-score-code">🏐 Punteggio ${Number(scoreMatch[1])}–${Number(scoreMatch[2])}</span>`;
+      codeDisplay = `<span class="badge-score-code">🏐 ${Number(scoreMatch[1])}–${Number(scoreMatch[2])}</span>`;
     } else if (playerChangeMatch) {
-      codeDisplay = `<span class="badge-subst">🔄 Cambio: #${Number(playerChangeMatch[1])} ➔ #${Number(playerChangeMatch[2])}</span>`;
+      codeDisplay = `<span class="badge-subst">🔄 #${Number(playerChangeMatch[1])} ➔ #${Number(playerChangeMatch[2])}</span>`;
     } else if (rawCode.length >= 3 && (rawCode.startsWith("*P") || rawCode.startsWith("aP")) && !rawCode.includes(">")) {
       codeDisplay = `<span class="badge-setter-code">🎯 Palleggio: #${rawCode.substring(2)}</span>`;
     } else if (rotationMatch) {
-      codeDisplay = `<span class="badge-rot-code">⚡ Cambio rotazione: P${Number(rotationMatch[1])}</span>`;
+      codeDisplay = `<span class="badge-rot-code">⚡ P${Number(rotationMatch[1])}</span>`;
     }
 
     let noteHtml = '<span style="color:#64748b;">OK</span>';
@@ -2423,7 +2382,7 @@ async function handleCalendarSlotFileChange(event) {
 }
 
 function switchView(viewName) {
-  const views = ["dashboard", "admin-matches", "admin-anomalies", "calendar-upload", "admin-rosters", "admin-roster-detail", "timecode-alignment", "team-stats"];
+  const views = ["dashboard", "admin-matches", "admin-anomalies", "calendar-upload", "admin-rosters", "admin-roster-detail", "timecode-alignment", "team-stats", "zone-analysis"];
   const selected = views.includes(viewName) ? viewName : "dashboard";
   for (const view of views) {
     document.getElementById(`view-${view}`).style.display = view === selected ? "flex" : "none";
@@ -2432,15 +2391,27 @@ function switchView(viewName) {
   if (selected === "admin-anomalies") renderAdminAnomaliesTable();
   if (selected === "calendar-upload" && !pendingBulkUploadReviews) loadCalendarCompetitions();
   if (selected === "admin-rosters") renderAdminRosters();
-  document.querySelectorAll('[data-side-view]').forEach(button => button.classList.toggle('active',
-    (button.dataset.sideView === selected && (!button.classList.contains('side-heading') || selected === 'admin-rosters')) ||
-    (selected === 'dashboard' && button.classList.contains('side-heading') && button.textContent.trim() === 'Gare')));
+  document.querySelectorAll('[data-side-view]').forEach(button =>
+    button.classList.toggle('active', button.dataset.sideView === selected));
+  document.querySelectorAll('.side-group').forEach(group => group.classList.toggle('current', !!group.querySelector('[data-side-view].active')));
   if (selected === 'team-stats') loadStatsTeams();
+  if (selected === 'zone-analysis') loadZoneTeams().then(() => {
+    const zoneTeam = document.getElementById('zone-team');
+    if (!zoneTeam.value && document.getElementById('stats-team').value) zoneTeam.value = document.getElementById('stats-team').value;
+    if (zoneTeam.value) loadZoneHistory();
+  });
 }
 window.switchView = switchView;
 
 let statsGames = [];
 function setupTeamStats() {
+  document.querySelectorAll('.side-heading').forEach(heading => heading.addEventListener('click', () => {
+    const group = heading.closest('.side-group');
+    const opening = !group.classList.contains('open');
+    document.querySelectorAll('.side-group').forEach(other => { other.classList.remove('open'); other.querySelector('.side-heading').setAttribute('aria-expanded', 'false'); });
+    group.classList.toggle('open', opening);
+    heading.setAttribute('aria-expanded', String(opening));
+  }));
   document.getElementById('side-toggle').addEventListener('click', () => {
     const nav = document.getElementById('side-nav');
     nav.classList.toggle('collapsed');
@@ -2448,8 +2419,8 @@ function setupTeamStats() {
     document.getElementById('side-toggle').setAttribute('aria-expanded', String(expanded));
     document.getElementById('side-toggle').setAttribute('aria-label', expanded ? 'Chiudi menu' : 'Apri menu');
   });
-  document.querySelectorAll('[data-side-view]').forEach(button => button.addEventListener('click', () => switchView(button.dataset.sideView)));
-  document.querySelectorAll('[data-side-action]').forEach(button => button.addEventListener('click', () => document.getElementById(button.dataset.sideAction).click()));
+  document.querySelectorAll('[data-side-view]:not(#btn-open-timecode-alignment)').forEach(button =>
+    button.addEventListener('click', () => switchView(button.dataset.sideView)));
   document.getElementById('stats-team').addEventListener('change', async () => {
     document.getElementById('stats-edit').disabled = !document.getElementById('stats-team').value;
     if (document.getElementById('stats-team').value) await openStatsChoices();
@@ -2458,6 +2429,10 @@ function setupTeamStats() {
   document.getElementById('stats-close').addEventListener('click', () => document.getElementById('stats-modal').classList.remove('open'));
   document.getElementById('stats-game-list').addEventListener('change', updateStatsRemaining);
   document.getElementById('stats-save').addEventListener('click', saveStatsChoices);
+  document.getElementById('zone-team').addEventListener('change', loadZoneHistory);
+  document.getElementById('zone-edit').addEventListener('click', openStatsChoices);
+  ['zone-setter','zone-reception','zone-setter-sets'].forEach(id => document.getElementById(id).addEventListener('change', loadZoneAnalysis));
+  document.querySelectorAll('input[name="zone-phase"], input[name="zone-display"]').forEach(input => input.addEventListener('change', loadZoneAnalysis));
 }
 async function loadStatsTeams() {
   const select = document.getElementById('stats-team');
@@ -2467,10 +2442,10 @@ async function loadStatsTeams() {
   for (const team of await res.json()) select.add(new Option(team.name, team.id));
 }
 async function openStatsChoices() {
-  const teamId = document.getElementById('stats-team').value;
+  const teamId = document.getElementById(activeStatsTeamId()).value;
   if (!teamId) return;
   const res = await authFetch(`/api/team-stats/${teamId}/games`);
-  if (!res.ok) { document.getElementById('stats-summary').textContent = await parseErrorResponse(res, 'Errore caricamento gare'); return; }
+  if (!res.ok) { document.getElementById('stats-error').textContent = await parseErrorResponse(res, 'Errore caricamento gare'); return; }
   statsGames = await res.json();
   document.getElementById('stats-error').textContent = '';
   const list = document.getElementById('stats-game-list');
@@ -2488,7 +2463,7 @@ function updateStatsRemaining() {
   document.getElementById('stats-save').disabled = remaining > 0;
 }
 async function saveStatsChoices() {
-  const teamId = document.getElementById('stats-team').value;
+  const teamId = document.getElementById(activeStatsTeamId()).value;
   const choices = statsGames.map((game, i) => {
     const value = document.querySelector(`input[name="stats-choice-${i}"]:checked`)?.value;
     const observation = game.observations.find(o => String(o.id) === value);
@@ -2497,7 +2472,66 @@ async function saveStatsChoices() {
   const res = await authFetch(`/api/team-stats/${teamId}/choices`, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({choices})});
   if (!res.ok) { document.getElementById('stats-error').textContent = await parseErrorResponse(res, 'Selezione non valida'); return; }
   document.getElementById('stats-modal').classList.remove('open');
-  renderStatsTable(await res.json());
+  if (activeStatsTeamId() === 'zone-team') await loadZoneHistory();
+  else renderStatsTable(await res.json());
+}
+function activeStatsTeamId() { return document.getElementById('view-zone-analysis').style.display === 'flex' ? 'zone-team' : 'stats-team'; }
+let zoneRequestSequence = 0;
+function zoneGamesLabel(count) { return `${count} ${count === 1 ? 'gara inclusa' : 'gare incluse'}`; }
+async function loadZoneTeams() {
+  const select = document.getElementById('zone-team');
+  if (select.options.length > 1) return;
+  const response = await authFetch('/api/team-stats/teams');
+  if (response.ok) for (const team of await response.json()) select.add(new Option(team.name, team.id));
+}
+async function loadZoneHistory() {
+  const teamId = document.getElementById('zone-team').value;
+  document.getElementById('zone-edit').disabled = !teamId;
+  zoneRequestSequence++;
+  document.getElementById('zone-courts').replaceChildren();
+  document.getElementById('zone-history-count').textContent = '';
+  if (!teamId) { document.getElementById('zone-summary').textContent = 'Seleziona una squadra.'; return; }
+  const response = await authFetch(`/api/team-stats/${teamId}/games`);
+  if (document.getElementById('zone-team').value !== teamId) return;
+  if (!response.ok) { document.getElementById('zone-summary').textContent = await parseErrorResponse(response, 'Errore caricamento gare'); return; }
+  const games = await response.json();
+  if (games.some(game => game.needs_decision)) { await openStatsChoices(); return; }
+  document.getElementById('zone-history-count').textContent = zoneGamesLabel(games.filter(game => game.choice !== 'ignore').length);
+  await loadZoneAnalysis();
+}
+function renderZoneCourt(title, data) {
+  const cells = data.cells;
+  const pct = value => value == null ? '—' : `${value}%`;
+  const box = (key, label) => `<div class="zone-cell ${cells[key].highlight || ''}"><span class="zone-number">${label}</span><strong>${cells[key].count}</strong><span class="zone-share">${pct(cells[key].distribution)}</span><small>Punto % ${pct(cells[key].point)}</small><small>Efficienza % ${pct(cells[key].efficiency)}</small></div>`;
+  return `<article class="zone-court"><header><h3>${title}</h3><span>${data.attacks} attacchi</span></header><div class="zone-net" aria-label="Rete"></div><div class="zone-grid"><div class="zone-row">${[4,3,2].map(n => box(String(n),n)).join('')}</div><div class="zone-row zone-back">${[7,8,9].map(n => box(String(n),n)).join('')}</div><div class="zone-row">${[5,6,1].map(n => box(String(n),n)).join('')}</div></div><div class="zone-extras">${box('sets','Palleggi')}${box('unknown','Senza zona')}</div></article>`;
+}
+async function loadZoneAnalysis() {
+  const teamId = document.getElementById('zone-team').value;
+  if (!teamId) return;
+  const request = ++zoneRequestSequence;
+  const phase = document.querySelector('input[name="zone-phase"]:checked').value;
+  const reception = document.getElementById('zone-reception');
+  document.getElementById('zone-reception-wrap').hidden = phase !== 'change';
+  if (phase !== 'change') reception.value = 'all';
+  const rotated = document.querySelector('input[name="zone-display"]:checked').value === 'rotation';
+  const params = new URLSearchParams({setter:document.getElementById('zone-setter').value, phase, reception:reception.value,
+    setter_sets:document.getElementById('zone-setter-sets').checked, rotations:rotated});
+  const response = await authFetch(`/api/team-stats/${teamId}/zones/attacks?${params}`);
+  if (request !== zoneRequestSequence || document.getElementById('zone-team').value !== teamId) return;
+  if (!response.ok) { document.getElementById('zone-summary').textContent = await parseErrorResponse(response, 'Analisi non disponibile'); return; }
+  const data = await response.json();
+  const setterSelect = document.getElementById('zone-setter');
+  const previous = setterSelect.value;
+  setterSelect.replaceChildren(new Option('Tutte','all'));
+  data.setters.forEach(setter => setterSelect.add(new Option(setter.name, setter.id)));
+  if ([...setterSelect.options].some(option => option.value === previous)) setterSelect.value = previous;
+  document.getElementById('zone-history-count').textContent = zoneGamesLabel(data.games);
+  document.getElementById('zone-summary').textContent = '';
+  const courts = document.getElementById('zone-courts');
+  courts.className = `zone-courts ${rotated ? 'rotations' : 'total'}`;
+  courts.innerHTML = rotated
+    ? [4,3,2,5,6,1].map(n => renderZoneCourt(`P${n}`,data.rotations[String(n)])).join('') + `<p class="zone-undetermined">Rotazione non determinata: ${data.undetermined} attacchi</p>`
+    : renderZoneCourt('Totale',data.total);
 }
 function renderStatsTable(data) {
   document.getElementById('stats-summary').textContent = `${data.included} gare incluse · ${data.ignored} gare ignorate · ${data.total_sets} set disputati`;
@@ -2662,6 +2696,88 @@ async function renderAdminAnomaliesTable() {
     renderAdminAnomaliesRows();
   } catch (err) {
     tbody.innerHTML = `<tr><td colspan="10" class="empty-state" style="color:#ef4444;">${escapeHtml(err.message)}</td></tr>`;
+  }
+}
+
+async function exportAnomaliesMarkdown() {
+  const button = document.getElementById("btn-export-anomalies-md");
+  const originalLabel = button.textContent;
+  button.disabled = true;
+  button.textContent = "Preparazione report...";
+  try {
+    const matches = getFilteredAdminMatches(adminAnomalyFilterIds);
+    if (!matches.length) {
+      alert("Non ci sono gare corrispondenti ai filtri da esportare.");
+      return;
+    }
+
+    const logsByMatch = await Promise.all(matches.map(async match => {
+      let logs = adminAnomalyLogsCache.get(match.id);
+      if (!logs) {
+        const res = await authFetch(`/api/matches/${match.id}/logs`);
+        if (!res.ok) throw new Error(await parseErrorResponse(res, `Impossibile caricare le anomalie di ${match.home_name || match.home_code} - ${match.away_name || match.away_code}`));
+        logs = (await res.json()).filter(log =>
+          !(log.validation_source === "ROSTER_VARIATION" && log.parsed_status === "OK")
+        );
+        adminAnomalyLogsCache.set(match.id, logs);
+      }
+      return [match.id, logs];
+    }));
+    const logMap = new Map(logsByMatch);
+    const markdownEscape = value => String(value ?? "—").replace(/\|/g, "\\|").replace(/\r?\n/g, " ");
+    const selectedRound = document.getElementById("filter-anomaly-match-round").value;
+    const roundLabel = selectedRound === "all" ? "Tutte" : selectedRound;
+    const first = matches[0];
+    const categoryLabel = new Set(matches.map(match => match.categoria || "—")).size === 1 ? (first.categoria || "—") : "Miste";
+    const groupLabel = new Set(matches.map(match => match.girone || "—")).size === 1 ? (first.girone || "—") : "Misti";
+    const lines = [
+      `# Report anomalie gare — Giornata ${markdownEscape(roundLabel)}`,
+      "",
+      `- **Categoria:** ${markdownEscape(categoryLabel)}`,
+      `- **Girone:** ${markdownEscape(groupLabel)}`,
+      `- **Gare incluse:** ${matches.length}`,
+      `- **Generato il:** ${new Date().toLocaleString("it-IT")}`,
+      "",
+      "> Il report include le gare importate che corrispondono ai filtri correnti. Per ogni gara sono riportati tutti i livelli di anomalia (ERROR e WARNING), indipendentemente dal filtro ‘Tipo anomalia’. Le gare senza scout importato non sono presenti nell’elenco gare di questa pagina.",
+      ""
+    ];
+
+    for (const match of matches) {
+      const logs = logMap.get(match.id) || [];
+      lines.push(`## ${markdownEscape(match.home_name || match.home_code || "Casa")} – ${markdownEscape(match.away_name || match.away_code || "Ospite")}`);
+      lines.push("");
+      lines.push(`- **Giornata:** ${markdownEscape(match.giornata ?? "—")}`);
+      lines.push(`- **Categoria / Girone:** ${markdownEscape(match.categoria || "—")} / ${markdownEscape(match.girone || "—")}`);
+      lines.push(`- **Risultato:** ${markdownEscape(match.final_score || "N.D.")}`);
+      lines.push(`- **Scout:** ${markdownEscape(match.scout_author || "N.D.")}`);
+      lines.push(`- **Eventi:** ${Number(match.events_count || 0)}`);
+      lines.push(`- **Anomalie:** ${logs.length}`);
+      lines.push("");
+      if (!logs.length) {
+        lines.push("Nessuna anomalia registrata.", "");
+        continue;
+      }
+      lines.push("| Gravità | Riga | Origine | Codice | Descrizione |", "|---|---:|---|---|---|");
+      logs.forEach(log => {
+        lines.push(`| ${markdownEscape(log.parsed_status || "ANOMALIA")} | ${markdownEscape(log.line_number ?? "—")} | ${markdownEscape(log.validation_source || "VALIDAZIONE")} | ${markdownEscape(log.raw_code || "—")} | ${markdownEscape(log.error_summary || "Anomalia rilevata")} |`);
+      });
+      lines.push("");
+    }
+
+    const blob = new Blob([`\uFEFF${lines.join("\n")}`], { type: "text/markdown;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `report-anomalie-giornata-${String(roundLabel).replace(/[^\w-]+/g, "-")}.md`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  } catch (error) {
+    alert(error.message || "Esportazione del report non riuscita.");
+  } finally {
+    button.disabled = false;
+    button.textContent = originalLabel;
   }
 }
 

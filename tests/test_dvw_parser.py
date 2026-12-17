@@ -32,6 +32,13 @@ def test_parse_single_digit_shirt_and_tilde_zones():
     assert ev2["start_zone"] == 4
     assert ev2["end_zone"] == 2
 
+
+def test_destination_digit_is_not_invented_start_zone():
+    parser = DVWParser("dummy.dvw")
+    event = parser._parse_scout_line("*02AQ#~~~~~2;;;;;;;;1;1;1;;;;;;;;;;;;;;", 1, 1)
+    assert event["start_zone"] is None
+    assert event["extended_code"] == "*02AQ#~~~~~2"
+
 def test_parse_special_codes_and_fallback_lineup():
     parser = DVWParser("dummy.dvw")
     # Codice speciale o parziale senza formazioni complete
