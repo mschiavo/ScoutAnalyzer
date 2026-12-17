@@ -2549,10 +2549,12 @@ function showZoneEvents(title, events) {
   modal.querySelector('h2').textContent=title;
   const undetermined = title.startsWith('Rotazione non determinata');
   modal.querySelector('thead').innerHTML=`<tr><th>Giornata</th><th>Gara</th><th>Utenza scout</th><th>Set</th><th>Indice [3SCOUT]</th><th>Giocatrice</th><th>Codice</th><th>Valutazione</th>${undetermined?'<th>Causa</th>':''}</tr>`;
-  modal.querySelector('tbody').innerHTML=events.map(e=>`<tr><td>${escapeHtml(e.round ?? '—')}</td><td>${escapeHtml(`${e.home || ''} – ${e.away || ''}`)}</td><td>${escapeHtml(e.scout_user || '—')}</td><td>${escapeHtml(e.set_number ?? '—')}</td><td>${escapeHtml(e.event_index ?? '—')}</td><td>${escapeHtml(e.player || '')}</td><td>${escapeHtml(e.code || '')}</td><td>${escapeHtml(e.evaluation || '')}</td>${undetermined?`<td>${escapeHtml(e.cause || 'Causa non determinabile')}</td>`:''}</tr>`).join('');
-  modal.dataset.scrollY=String(window.scrollY); document.body.classList.add('zone-dialog-open'); modal.classList.add('open'); modal.querySelector('[data-close]').focus();
+  modal.querySelector('tbody').innerHTML=events.map(e=>`<tr><td>${escapeHtml(String(e.round ?? '—'))}</td><td>${escapeHtml(`${e.home || ''} – ${e.away || ''}`)}</td><td>${escapeHtml(e.scout_user || '—')}</td><td>${escapeHtml(String(e.set_number ?? '—'))}</td><td>${escapeHtml(String(e.event_index ?? '—'))}</td><td>${escapeHtml(e.player || '')}</td><td>${escapeHtml(e.code || '')}</td><td>${escapeHtml(e.evaluation || '')}</td>${undetermined?`<td>${escapeHtml(e.cause || 'Causa non determinabile')}</td>`:''}</tr>`).join('');
+  modal.dataset.scrollY=String(window.scrollY); modal.dataset.bodyPaddingRight=document.body.style.paddingRight;
+  document.documentElement.style.setProperty('--zone-scrollbar-compensation',`${Math.max(0,window.innerWidth-document.documentElement.clientWidth)}px`);
+  document.body.classList.add('zone-dialog-open'); modal.classList.add('open'); modal.querySelector('[data-close]').focus();
 }
-function closeZoneEvents(){const modal=document.getElementById('zone-events-modal');if(!modal)return;modal.classList.remove('open');document.body.classList.remove('zone-dialog-open');window.scrollTo(0,Number(modal.dataset.scrollY||0));}
+function closeZoneEvents(){const modal=document.getElementById('zone-events-modal');if(!modal)return;modal.classList.remove('open');document.body.classList.remove('zone-dialog-open');document.documentElement.style.removeProperty('--zone-scrollbar-compensation');document.body.style.paddingRight=modal.dataset.bodyPaddingRight||'';window.scrollTo(0,Number(modal.dataset.scrollY||0));}
 function renderStatsTable(data) {
   document.getElementById('stats-summary').textContent = `${data.included} gare incluse · ${data.ignored} gare ignorate · ${data.total_sets} set disputati`;
   const head = document.getElementById('stats-head');

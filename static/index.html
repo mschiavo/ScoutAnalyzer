@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>ScoutAnalyzer 3000 - Volleyball Scout & Lineup Auditor</title>
-  <link rel="stylesheet" href="/static/style.css?v=3000.29">
+  <link rel="stylesheet" href="/static/style.css?v=3000.30">
   <link rel="stylesheet" href="/static/vendor/tabler/tabler.min.css?v=1.8.1">
   <link rel="stylesheet" href="/static/tabler-theme.css?v=1">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🏐</text></svg>">
@@ -79,7 +79,7 @@
     </section>
     <section id="view-zone-analysis" class="app-view zone-view" style="display:none">
       <div class="zone-heading"><div><p class="eyebrow">Statistiche</p><h2>Analisi per zone</h2><p>Distribuzione attacchi</p></div><div class="zone-team-controls"><label for="zone-team">Squadra <select id="zone-team"><option value="">Seleziona una squadra</option></select></label><span id="zone-history-count" class="zone-history-count"></span><button id="zone-edit" class="btn btn-secondary" type="button" disabled>Scout da usare</button></div></div>
-      <div class="zone-controls"><div class="zone-game-filters"><label class="zone-select-label" for="zone-setter">Palleggiatrice in campo <select id="zone-setter"><option value="all">Tutte</option></select></label><fieldset class="zone-segment"><legend>Fase di gioco</legend><label><input type="radio" name="zone-phase" value="total" checked><span>Totale</span></label><label><input type="radio" name="zone-phase" value="change"><span>Cambio Palla</span></label><label><input type="radio" name="zone-phase" value="break"><span>Break Point</span></label></fieldset><label id="zone-reception-wrap" class="zone-select-label" for="zone-reception" hidden>Qualità della ricezione <select id="zone-reception"><option value="all">Tutte</option><option value="#">#</option><option value="+">+</option><option value="!">!</option><option value="-">-</option><option value="/">/</option><option value="=">=</option><option value="positive">Positiva (# + !)</option><option value="negative">Negativa (- /)</option></select></label><label class="zone-check"><input id="zone-setter-sets" type="checkbox"><span>Solo alzate di una palleggiatrice</span></label></div><fieldset class="zone-segment zone-display"><legend>Visualizzazione</legend><label><input type="radio" name="zone-display" value="rotation" checked><span>Per rotazione</span></label><label><input type="radio" name="zone-display" value="total"><span>Totale</span></label></fieldset></div>
+      <div class="zone-controls"><div class="zone-game-filters"><label class="zone-select-label" for="zone-setter">Palleggiatrice in campo <select id="zone-setter"><option value="all">Tutte</option></select></label><fieldset class="zone-segment"><legend>Fase di gioco</legend><div class="zone-segment-options"><label><input type="radio" name="zone-phase" value="total" checked><span>Totale</span></label><label><input type="radio" name="zone-phase" value="change"><span>Cambio Palla</span></label><label><input type="radio" name="zone-phase" value="break"><span>Break Point</span></label></div></fieldset><label id="zone-reception-wrap" class="zone-select-label" for="zone-reception" hidden>Qualità della ricezione <select id="zone-reception"><option value="all">Tutte</option><option value="#">#</option><option value="+">+</option><option value="!">!</option><option value="-">-</option><option value="/">/</option><option value="=">=</option><option value="positive">Positiva (# + !)</option><option value="negative">Negativa (- /)</option></select></label><label class="zone-check"><input id="zone-setter-sets" type="checkbox"><span>Solo alzate di una palleggiatrice</span></label></div><fieldset class="zone-segment zone-display"><legend>Visualizzazione</legend><div class="zone-segment-options"><label><input type="radio" name="zone-display" value="rotation" checked><span>Per rotazione</span></label><label><input type="radio" name="zone-display" value="total"><span>Totale</span></label></div></fieldset></div>
       <p id="zone-summary" class="zone-status" role="status"></p><div id="zone-courts" class="zone-courts"></div><p id="zone-undetermined-list" class="zone-undetermined"></p>
     </section>
     <!-- VISTA 1: DASHBOARD PRINCIPALE -->
@@ -921,7 +921,7 @@
 
   <div class="modal-backdrop" id="stats-modal"><div class="modal-box modal-large stats-modal-box" role="dialog" aria-modal="true" aria-labelledby="stats-modal-title"><div class="modal-header"><h2 id="stats-modal-title">Scout da usare</h2><button id="stats-close" type="button" class="btn btn-secondary">Chiudi</button></div><div class="modal-body"><p id="stats-remaining" role="status"></p><div id="stats-game-list"></div><p id="stats-error" role="alert"></p><div class="modal-footer"><button id="stats-save" type="button" class="btn btn-primary" disabled>Salva e calcola</button></div></div></div></div>
   <script src="/static/vendor/tabler/tabler.min.js?v=1.8.1"></script>
-  <script src="/static/app.js?v=3000.41"></script>
+  <script src="/static/app.js?v=3000.42"></script>
   <script src="/static/tabler-ui.js?v=1"></script>
 </body>
 </html>
