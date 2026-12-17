@@ -28,7 +28,17 @@ Dal repository locale esegui il comando con il tuo host o alias SSH.
 .\scripts\deploy_synology.ps1 -Nas utente@nome-nas
 ```
 
-Se il progetto è in un'altra cartella, aggiungi `-ProjectPath /volume1/docker/altra-cartella`. Usa `-UseSudo` se l'account è già configurato per eseguire `sudo -n docker` sul NAS. Se sudo chiede la password, esegui il comando dal tuo terminale con -PromptForSudo e inseriscila quando richiesta. Lo script richiede il Compose Synology con i mount di `data/`, `storage/` e `config/` descritti sopra.
+Se il progetto è in un'altra cartella, aggiungi `-ProjectPath /volume1/docker/altra-cartella`. Usa `-UseSudo` se l'account è già configurato per eseguire `sudo -n docker` sul NAS.
+
+Per non inserire la password sudo a ogni deploy, configura una sola volta sul NAS una regola sudoers per l'account SSH usato dal deploy. Copia `scripts/configure_synology_docker_sudo.sh` sul NAS ed eseguilo da un account amministratore:
+
+```sh
+sudo sh configure_synology_docker_sudo.sh <utente-ssh>
+```
+
+Lo script abilita `sudo` senza password solo per il binario Docker rilevato sul NAS e valida la regola con `visudo` prima di installarla. L'accesso a Docker equivale di fatto ad accesso root: usa un account SSH dedicato e limita chi può usarlo. Dopo la configurazione, il deploy usa `-UseSudo` senza `-PromptForSudo`. Quest'ultimo resta disponibile per inserire la password una volta nella singola esecuzione senza configurare sudoers.
+
+Lo script richiede il Compose Synology con i mount di `data/`, `storage/` e `config/` descritti sopra.
 
 Lo script trasferisce i sorgenti correnti, comprese le modifiche locali, in una cartella temporanea del NAS. Compila l'immagine, aggiorna il container e controlla che l'API risponda. Il trasferimento esclude `.env`, `data/`, `storage/` e `config/`. Le regole di validazione restano quelle configurate sul NAS. Il Compose presente sul NAS resta la definizione del servizio, quindi i cambiamenti a `docker-compose.yml` vanno applicati a parte. L'aggiornamento può interrompere brevemente l'app durante la sostituzione del container.
 
