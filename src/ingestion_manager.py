@@ -89,6 +89,11 @@ class IngestionManager:
             if force_new_code:
                 match_code = f"{match_code} [import-{uuid.uuid4().hex[:12]}]"
 
+            from src.combination_conversion import store_conversion
+            conversion_version_id = store_conversion(cursor, parsed_data)
+            if conversion_version_id is not None:
+                parsed_data["combination_conversion_version_id"] = conversion_version_id
+
             if unknown and roster_policy == "ask":
                 raise UnknownRoster(unknown)
             if roster_policy == "skip":
@@ -106,23 +111,25 @@ class IngestionManager:
                 cursor.execute("""
                     UPDATE matches SET match_code = ?, scheduled_date = ?, home_team_id = ?, away_team_id = ?,
                         status = 'PENDING', giornata = ?, audit_scope = ?, source_match_code = ?,
-                        fixture_id = COALESCE(?, fixture_id), scout_side = COALESCE(?, scout_side)
+                        fixture_id = COALESCE(?, fixture_id), scout_side = COALESCE(?, scout_side),
+                        combination_conversion_version_id = ?
                     WHERE id = ?
                 """, (match_code, date_played, home_team_id, away_team_id, giornata, audit_scope,
-                      source_match_code, fixture_id, scout_side, match_id))
+                      source_match_code, fixture_id, scout_side, parsed_data.get("combination_conversion_version_id"), match_id))
             else:
                 cursor.execute("""
-                    INSERT INTO matches (match_code, scheduled_date, home_team_id, away_team_id, status, giornata, audit_scope, source_match_code, fixture_id, scout_side)
-                    VALUES (?, ?, ?, ?, 'PENDING', ?, ?, ?, ?, ?)
+                    INSERT INTO matches (match_code, scheduled_date, home_team_id, away_team_id, status, giornata, audit_scope, source_match_code, fixture_id, scout_side, combination_conversion_version_id)
+                    VALUES (?, ?, ?, ?, 'PENDING', ?, ?, ?, ?, ?, ?)
                     ON CONFLICT(match_code) DO UPDATE SET
                         scheduled_date = excluded.scheduled_date,
                         home_team_id = excluded.home_team_id,
                         away_team_id = excluded.away_team_id,
                         giornata = COALESCE(excluded.giornata, matches.giornata),
                         audit_scope = COALESCE(excluded.audit_scope, matches.audit_scope),
-                        source_match_code = COALESCE(excluded.source_match_code, matches.source_match_code)
+                      source_match_code = COALESCE(excluded.source_match_code, matches.source_match_code),
+                      combination_conversion_version_id = excluded.combination_conversion_version_id
                 """, (match_code, date_played, home_team_id, away_team_id, giornata, audit_scope,
-                      source_match_code, fixture_id, scout_side))
+                      source_match_code, fixture_id, scout_side, parsed_data.get("combination_conversion_version_id")))
 
                 cursor.execute("SELECT id FROM matches WHERE match_code = ?", (match_code,))
                 match_id = cursor.fetchone()[0]
@@ -132,6 +139,14 @@ class IngestionManager:
                 cursor.execute(f"DELETE FROM {table} WHERE match_id = ?", (match_id,))
             cursor.execute("DELETE FROM match_sets WHERE match_id = ?", (match_id,))
             cursor.execute("DELETE FROM match_roster_players WHERE match_id = ?", (match_id,))
+            cursor.execute("DELETE FROM dvw_table_definitions WHERE match_id = ?", (match_id,))
+            for kind, table in (("attack_combination", parsed_data.get("attack_combinations", {})),
+                                ("setter_call", parsed_data.get("setter_calls", {}))):
+                cursor.executemany("""INSERT INTO dvw_table_definitions
+                    (match_id, table_kind, source_code, definition_hash, fields_json, raw_definition, row_ordinal)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                    [(match_id, kind, row["code"], row["definition_hash"], json.dumps(row["fields"], ensure_ascii=False),
+                      row["raw"], row["ordinal"]) for row in table.get("rows", [])])
             self._store_match_roster(cursor, match_id, parsed_data, roster_issues)
 
             # 3. Inserimento Set (match_sets)
@@ -222,6 +237,10 @@ class IngestionManager:
                     ev.get("end_zone"),
                     ev.get("end_subzone"),
                     ev.get("extended_code"),
+                    ev.get("combo_destination_code"),
+                    ev.get("combo_definition_hash"),
+                    ev.get("setter_call_code"),
+                    ev.get("setter_call_definition_hash"),
                     video_frame,
                     video_file_number,
                     scout_entry_time,
@@ -238,13 +257,13 @@ class IngestionManager:
                     INSERT INTO events (
                         match_id, set_id, event_index, team_code, shirt_number, player_id,
                         skill, skill_type, evaluation, combo_code, target_attacker,
-                        start_zone, end_zone, end_subzone, extended_code, video_frame, video_file_number, scout_entry_time,
+                        start_zone, end_zone, end_subzone, extended_code, combo_destination_code, combo_definition_hash, setter_call_code, setter_call_definition_hash, video_frame, video_file_number, scout_entry_time,
                         home_setter_pos, away_setter_pos,
                         home_pos1, home_pos2, home_pos3, home_pos4, home_pos5, home_pos6,
                         away_pos1, away_pos2, away_pos3, away_pos4, away_pos5, away_pos6,
                         is_valid, error_note
                     ) VALUES (
-                        ?, ?, ?, ?, ?, ?, ?,
+                        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                         ?, ?, ?, ?, ?,
                         ?, ?, ?, ?, ?,
                         ?, ?,

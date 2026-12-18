@@ -55,3 +55,17 @@ def test_parse_special_codes_and_fallback_lineup():
     assert ev["home_setter_pos"] == 2
     assert ev["away_setter_pos"] == 1
     assert ev["video_frame"] == 421
+
+def test_parser_preserves_attack_and_setter_call_source_tables(tmp_path):
+    path = tmp_path / "sample.dvw"
+    path.write_text("""[3MATCH]\n01/01/2026;12:00;S;B1F\n[3TEAMS]\nH;Home\nA;Away
+[3SET]\n1;;;;25-20;\n[3ATTACKCOMBINATION]\nP2;2;L;T;Tempo due;;0;1;B;;
+[3SETTERCALL]\nK1;;Veloce davanti;;0;1;2;3;;;
+[3SCOUT]\n*01E+K1C;;;;;;;;1;1;1\n*15AO/P2~3~~T~~1;;;;;;;;1;1;1\n""", encoding="utf-8")
+    parsed = DVWParser(str(path)).parse()
+    assert parsed["attack_combinations"]["rows"][0]["fields"][0:5] == ["P2", "2", "L", "T", "Tempo due"]
+    assert parsed["setter_calls"]["rows"][0]["code"] == "K1"
+    assert parsed["events"][0]["setter_call_code"] == "K1"
+    assert parsed["events"][0]["setter_call_definition_hash"] == parsed["setter_calls"]["rows"][0]["definition_hash"]
+    assert parsed["events"][1]["combo_definition_hash"] == parsed["attack_combinations"]["rows"][0]["definition_hash"]
+    assert parsed["events"][1]["extended_code"] == "*15AO/P2~3~~T~~1"

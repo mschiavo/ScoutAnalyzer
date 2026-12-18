@@ -107,6 +107,7 @@ CREATE TABLE IF NOT EXISTS matches (
     scout_author TEXT,
     fixture_id INTEGER REFERENCES calendar_fixtures(id) ON DELETE SET NULL,
     scout_side TEXT CHECK(scout_side IN ('HOME', 'AWAY')),
+    combination_conversion_version_id INTEGER,
     FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE SET NULL,
     FOREIGN KEY (home_team_id) REFERENCES teams(id) ON DELETE CASCADE,
     FOREIGN KEY (away_team_id) REFERENCES teams(id) ON DELETE CASCADE
@@ -198,6 +199,10 @@ CREATE TABLE IF NOT EXISTS events (
     end_zone INTEGER,
     end_subzone CHAR(1),
     extended_code TEXT,
+    combo_destination_code TEXT,
+    combo_definition_hash TEXT,
+    setter_call_code TEXT,
+    setter_call_definition_hash TEXT,
     video_frame INTEGER,              -- Secondi nel video, mantenuto col nome storico
     video_file_number INTEGER,        -- Identificativo del file video associato
     scout_entry_time TEXT,            -- Orario registrato dal software scout all'inserimento del codice
@@ -214,6 +219,40 @@ CREATE TABLE IF NOT EXISTS events (
     FOREIGN KEY (action_id) REFERENCES actions(id) ON DELETE SET NULL,
     FOREIGN KEY (rotation_id) REFERENCES rotations(id) ON DELETE SET NULL,
     FOREIGN KEY (player_id) REFERENCES players(id) ON DELETE SET NULL
+);
+
+CREATE TABLE IF NOT EXISTS dvw_table_definitions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    match_id INTEGER NOT NULL REFERENCES matches(id) ON DELETE CASCADE,
+    table_kind TEXT NOT NULL CHECK(table_kind IN ('attack_combination','setter_call')),
+    source_code TEXT NOT NULL, definition_hash TEXT NOT NULL, fields_json TEXT NOT NULL,
+    raw_definition TEXT NOT NULL, row_ordinal INTEGER NOT NULL,
+    UNIQUE(match_id, table_kind, row_ordinal)
+);
+CREATE TABLE IF NOT EXISTS combination_reference_versions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, source_filename TEXT NOT NULL, fingerprint TEXT NOT NULL,
+    created_by INTEGER, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS combination_reference_definitions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    reference_version_id INTEGER NOT NULL REFERENCES combination_reference_versions(id) ON DELETE CASCADE,
+    code TEXT NOT NULL, definition_hash TEXT NOT NULL, fields_json TEXT NOT NULL,
+    raw_definition TEXT NOT NULL, row_ordinal INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS combination_conversion_versions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, detector_key TEXT NOT NULL,
+    reference_version_id INTEGER NOT NULL REFERENCES combination_reference_versions(id),
+    source_fingerprint TEXT NOT NULL, confirmed_by INTEGER,
+    confirmed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS combination_conversion_mappings (
+    conversion_version_id INTEGER NOT NULL REFERENCES combination_conversion_versions(id) ON DELETE CASCADE,
+    source_code TEXT NOT NULL, source_definition_hash TEXT NOT NULL, destination_code TEXT NOT NULL,
+    PRIMARY KEY(conversion_version_id, source_code, source_definition_hash)
+);
+CREATE TABLE IF NOT EXISTS active_combination_reference (
+    singleton INTEGER PRIMARY KEY CHECK(singleton = 1),
+    reference_version_id INTEGER NOT NULL REFERENCES combination_reference_versions(id)
 );
 
 -- 12. Tabella Log di Validazione e Parsing
@@ -298,6 +337,7 @@ CREATE TABLE IF NOT EXISTS scout_file_revisions (
     original_filename TEXT NOT NULL,
     storage_path TEXT NOT NULL,
     file_hash TEXT,
+    combination_conversion_version_id INTEGER,
     archived_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     archived_by INTEGER REFERENCES users(id) ON DELETE SET NULL
 );

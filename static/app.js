@@ -322,6 +322,10 @@ function setupEventListeners() {
     }
   });
   document.getElementById("calendar-bulk-review").addEventListener("change", event => {
+    if (event.target.matches("#combination-reference-upload")) {
+      uploadCombinationReference(event.target.files?.[0]);
+      return;
+    }
     if (event.target.matches(".bulk-review-fixture, .bulk-review-side, .bulk-review-replace")) {
       if (event.target.matches(".bulk-review-fixture, .bulk-review-side")) {
         const row = event.target.closest(".bulk-upload-review-item");
@@ -464,6 +468,81 @@ function setupEventListeners() {
     }
   });
 
+}
+
+async function uploadCombinationReference(file) {
+  if (!file) return;
+  const form = new FormData(); form.append("file", file);
+  const status = document.getElementById("combination-reference-status");
+  if (status) status.textContent = "Caricamento tabella di riferimento…";
+  try {
+    const response = await authFetch("/api/admin/combination-reference", { method: "POST", body: form });
+    if (!response.ok) throw new Error(await parseErrorResponse(response, "Impossibile caricare il riferimento"));
+    const data = await response.json();
+    await Promise.all(pendingBulkUploadReviews.items.map(async item => {
+      const body = new FormData(); body.append("file", item.file);
+      const result = await authFetch("/api/audit/preview", { method: "POST", body });
+      if (result.ok) item.preview = await result.json();
+    }));
+    renderBulkUploadReview();
+    const updated = document.getElementById("combination-reference-status");
+    if (updated) updated.textContent = `Riferimento attivo · ${data.combinations_count} combinazioni`;
+  } catch (error) { if (status) status.textContent = error.message; }
+}
+
+function combinationDefinitionLabel(fields) {
+  if (!fields) return "Definizione mancante";
+  return [`Zona ${fields[1] || "—"}`, `Tipo palla ${fields[2] || "—"}`,
+    `Attaccante servito ${fields[3] || "—"}`, `Descrizione ${fields[4] || "—"}`].join(" · ");
+}
+
+async function chooseCombinationMappings(preview, refreshPreview) {
+  const conversion = preview.combination_conversion || {};
+  const rows = conversion.combinations || [];
+  const hasSourceTable = Boolean(preview.attack_combinations?.rows?.length);
+  if (!rows.length && !hasSourceTable) return "[]";
+  if (conversion.reuse_conversion_version_id) return "[]";
+  const dialog = document.createElement("dialog");
+  dialog.className = "combination-conversion-dialog";
+  document.body.append(dialog);
+  const render = () => {
+    const ref = conversion.reference;
+    const opts = (conversion.destinations || []).map(item => `<option value="${escapeHtml(item.code)}">${escapeHtml(item.code)} · ${escapeHtml(item.definition?.[4] || "")}</option>`).join("");
+    dialog.innerHTML = `<form method="dialog" class="combination-conversion-form"><header><h3>Associa le combinazioni dello scout</h3><button value="cancel" class="btn btn-secondary">Annulla</button></header>
+      ${ref ? `<p>Tabella di riferimento attiva · versione ${ref.id}</p>` : `<p>Manca una tabella di riferimento. Seleziona un DVW che contenga [3ATTACKCOMBINATION]${state.currentUser?.role === "ADMIN" ? ` <input id="conversion-reference-file" type="file" accept=".dvw">` : ". Un amministratore deve caricarla."}</p>`}
+      <div class="conversion-rows">${rows.map(item => `<label class="combination-map-row ${item.used ? "is-used" : ""}"><span><b>${escapeHtml(item.code)}</b> ${item.used ? `<em>${item.usage_count} usi</em>` : `<em>non usata</em>`}<small>${item.missing_definition ? "Definizione mancante o codice non presente nella tabella" : escapeHtml(combinationDefinitionLabel(item.definition))}${item.ambiguous ? " · definizione ambigua per questo codice" : ""}</small></span><select data-code="${escapeHtml(item.code)}" data-hash="${escapeHtml(item.definition_hash || "")}" ${ref ? "" : "disabled"}><option value="">${item.used ? "Seleziona destinazione" : "Lascia non associata"}</option>${opts}</select></label>`).join("")}</div>
+      <footer><span class="conversion-error" role="alert"></span><button class="btn btn-primary" value="confirm" ${ref ? "" : "disabled"}>Conferma associazioni</button></footer></form>`;
+    dialog.querySelectorAll("select[data-code]").forEach(select => {
+      const suggestion = rows.find(row => row.code === select.dataset.code && (row.definition_hash || "") === select.dataset.hash)?.mapping_suggestion;
+      if (suggestion && [...select.options].some(option => option.value === suggestion)) select.value = suggestion;
+    });
+    const referenceInput = dialog.querySelector("#conversion-reference-file");
+    referenceInput?.addEventListener("change", async () => {
+      const file = referenceInput.files?.[0]; if (!file) return;
+      const form = new FormData(); form.append("file", file);
+      try {
+        const response = await authFetch("/api/admin/combination-reference", { method: "POST", body: form });
+        if (!response.ok) throw new Error(await parseErrorResponse(response, "Caricamento riferimento non riuscito"));
+        const refreshed = await refreshPreview();
+        Object.assign(preview, refreshed); Object.assign(conversion, refreshed.combination_conversion || {});
+        render();
+      } catch (error) { dialog.querySelector(".conversion-error").textContent = error.message; }
+    });
+    dialog.querySelector("form").addEventListener("submit", event => {
+      if (event.submitter?.value !== "confirm") return;
+      event.preventDefault();
+      const selects = [...dialog.querySelectorAll("select[data-code]")];
+      const missing = selects.find(select => rows.some(row => row.used && row.code === select.dataset.code && (row.definition_hash || "") === select.dataset.hash) && !select.value);
+      if (missing) { event.preventDefault(); dialog.querySelector(".conversion-error").textContent = `Scegli una destinazione per ${missing.dataset.code}.`; missing.focus(); return; }
+      dialog.close(JSON.stringify({ reference_version_id: conversion.reference?.id, mappings: selects.filter(select => select.value).map(select => ({ code: select.dataset.code, definition_hash: select.dataset.hash, destination_code: select.value })) }));
+    });
+  };
+  render(); dialog.showModal();
+  return new Promise(resolve => dialog.addEventListener("close", () => {
+    const value = dialog.returnValue;
+    dialog.remove();
+    resolve(value === "cancel" || !value ? null : value);
+  }, { once: true }));
 }
 
 // --- MATCH DATA API & RENDER ---
@@ -1107,8 +1186,14 @@ function renderBulkUploadReview() {
   const review = document.getElementById("calendar-bulk-review");
   review.hidden = false;
   const fixtureOptions = plan.fixtures.map(fixture => `<option value="${fixture.id}">${escapeHtml(fixture.home_name)} – ${escapeHtml(fixture.away_name)}${fixture.scheduled_date ? ` · ${escapeHtml(fixture.scheduled_date)}` : ""}</option>`).join("");
+  const activeReference = plan.items[0]?.preview?.combination_conversion?.reference;
+  const destinationOptions = (plan.items[0]?.preview?.combination_conversion?.destinations || []).map(item => `<option value="${escapeHtml(item.code)}">${escapeHtml(item.code)} · ${escapeHtml(item.definition?.[4] || "")}</option>`).join("");
   review.innerHTML = `<div class="bulk-upload-review">
     <h4>Verifica l'associazione di ogni file</h4>
+    <section class="combination-mapping-review"><h5>Tabella combinazioni d'attacco</h5>
+      ${activeReference ? `<p>Tabella di riferimento attiva · versione ${activeReference.id}</p>` : `<p>Per associare le combinazioni serve un DVW di riferimento. ${state.currentUser?.role === "ADMIN" ? `<label>Seleziona DVW di riferimento <input id="combination-reference-upload" type="file" accept=".dvw"></label>` : "Chiedi a un amministratore di caricarlo."}</p>`}
+      <small id="combination-reference-status"></small>
+    </section>
     <p>Le proposte sono modificabili. Le sostituzioni archiviano il file precedente; gli slot dell'altro scout restano intatti.</p>
     <div class="bulk-upload-review-list">${plan.items.map((item, index) => {
       const suggested = item.fixtureId;
@@ -1116,8 +1201,11 @@ function renderBulkUploadReview() {
       const suggestedSide = item.side;
       const slotMatchId = selectedFixture ? (suggestedSide === "HOME" ? selectedFixture.home_match_id : selectedFixture.away_match_id) : null;
       const currentName = selectedFixture ? (suggestedSide === "HOME" ? selectedFixture.home_scout_reference : selectedFixture.away_scout_reference) : "";
+      const comboRows = item.preview?.combination_conversion?.combinations || [];
+      const reuseConversion = item.preview?.combination_conversion?.reuse_conversion_version_id;
       return `<article class="bulk-upload-review-item" data-review-index="${index}">
         <div class="bulk-review-file"><strong>${escapeHtml(scoutReferenceFromFilename(item.file.name))}</strong><small>${escapeHtml(item.preview.teams?.home_name || item.preview.teams?.home_code || "?")} – ${escapeHtml(item.preview.teams?.away_name || item.preview.teams?.away_code || "?")}</small></div>
+        <div class="combination-map-list"><strong>Associazioni combinazioni</strong>${reuseConversion ? `<p>Tabella invariata: riuso della conversione confermata #${reuseConversion}.</p>` : comboRows.map(combo => `<label class="combination-map-row ${combo.used ? "is-used" : ""}"><span><b>${escapeHtml(combo.code)}</b> ${combo.used ? `<em>${combo.usage_count} usi</em>` : `<em>non usata</em>`}<small>${combo.missing_definition ? "Definizione mancante" : escapeHtml(combinationDefinitionLabel(combo.definition))}${combo.ambiguous ? " · codice ambiguo" : ""}</small></span><select class="combination-map-select" data-code="${escapeHtml(combo.code)}" data-hash="${escapeHtml(combo.definition_hash || "")}" ${activeReference ? "" : "disabled"}><option value="">${combo.used ? "Seleziona destinazione" : "Lascia non associata"}</option>${destinationOptions}</select></label>`).join("")}</div>
         <label>Gara<select class="bulk-review-fixture"><option value="">Seleziona gara</option>${fixtureOptions}</select></label>
         <label>Scout di<select class="bulk-review-side"><option value="HOME">Squadra casa</option><option value="AWAY">Squadra ospite</option></select></label>
         <label class="bulk-review-replace-wrap"><input type="checkbox" class="bulk-review-replace" ${slotMatchId ? "" : "disabled"}> Sostituisci file ${slotMatchId ? `(<span>${escapeHtml(currentName || "già presente")}</span>)` : ""}</label>
@@ -1131,6 +1219,11 @@ function renderBulkUploadReview() {
     const item = plan.items[index];
     row.querySelector(".bulk-review-fixture").value = item.fixtureId ? String(item.fixtureId) : "";
     row.querySelector(".bulk-review-side").value = item.side;
+    row.querySelectorAll(".combination-map-select").forEach(select => {
+      const code = select.dataset.code, hash = select.dataset.hash;
+      const suggestion = item.preview?.combination_conversion?.combinations?.find(c => c.code === code && c.definition_hash === hash)?.mapping_suggestion;
+      if (suggestion && [...select.options].some(option => option.value === suggestion)) select.value = suggestion;
+    });
   });
   updateBulkReviewWarnings();
 }
@@ -1193,6 +1286,14 @@ async function commitBulkUploadReviews() {
   }));
   const seen = new Set();
   for (const assignment of assignments) {
+    const comboSelects = [...assignment.row.querySelectorAll(".combination-map-select")];
+    const reuseConversion = assignment.item.preview?.combination_conversion?.reuse_conversion_version_id;
+    const missingCombo = reuseConversion ? null : comboSelects.find(select => select.closest(".combination-map-row")?.classList.contains("is-used") && !select.value);
+    const needsComboReference = Boolean(assignment.item.preview?.attack_combinations?.rows?.length || assignment.item.preview?.combination_conversion?.combinations?.some(item => item.used));
+    if (needsComboReference && !assignment.item.preview?.combination_conversion?.reference) {
+      alert("Carica o chiedi a un amministratore di caricare il DVW di riferimento prima di importare gli scout."); return;
+    }
+    if (missingCombo) { alert(`Seleziona la destinazione per la combinazione ${missingCombo.dataset.code}.`); missingCombo.focus(); return; }
     if (!assignment.fixtureId) { alert(`Seleziona la gara per ${scoutReferenceFromFilename(assignment.item.file.name)}.`); return; }
     const targetKey = `${assignment.fixtureId}:${assignment.side}`;
     if (seen.has(targetKey)) { alert("Due file non possono essere caricati nello stesso slot dello stesso lotto."); return; }
@@ -1221,6 +1322,10 @@ async function commitBulkUploadReviews() {
     const formData = new FormData();
     formData.append("file", assignment.item.file);
     formData.append("replace_existing", String(assignment.replace));
+    const mappings = [...assignment.row.querySelectorAll(".combination-map-select")]
+      .filter(select => select.value)
+      .map(select => ({ code: select.dataset.code, definition_hash: select.dataset.hash, destination_code: select.value }));
+    formData.append("combination_mappings", JSON.stringify({ reference_version_id: assignment.item.preview.combination_conversion.reference?.id, mappings }));
     try {
       const response = await authFetch(`/api/calendar/fixtures/${assignment.fixtureId}/${assignment.side}/upload`, { method: "POST", body: formData });
       if (!response.ok) throw new Error(await parseErrorResponse(response, "Importazione non riuscita"));
@@ -1262,6 +1367,21 @@ async function runAuditFile() {
   btnRunAudit.disabled = true;
 
   try {
+    const previewResponse = await authFetch("/api/admin/combination-conversion/preview-file", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ file_path: path, campionato: camp, categoria: cat, girone: gir, giornata: gio })
+    });
+    if (!previewResponse.ok) throw new Error(await parseErrorResponse(previewResponse, "Impossibile leggere le combinazioni DVW"));
+    const preview = await previewResponse.json();
+    const mapping = await chooseCombinationMappings(preview, async () => {
+      const response = await authFetch("/api/admin/combination-conversion/preview-file", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ file_path: path })
+      });
+      if (!response.ok) throw new Error(await parseErrorResponse(response, "Impossibile ricaricare l'anteprima"));
+      return response.json();
+    });
+    if (mapping === null) { auditStatus.textContent = "Caricamento annullato."; btnRunAudit.disabled = false; return; }
     const data = await submitMatchAudit(options => authFetch("/api/audit/file", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -1271,6 +1391,7 @@ async function runAuditFile() {
         categoria: cat,
         girone: gir,
         giornata: gio,
+        combination_mappings: mapping,
         ...options
       })
     }));
@@ -1356,8 +1477,20 @@ function chooseDuplicateAudit({ incoming, matches }) {
 }
 
 async function submitReloadMatchFile(matchId, file) {
+  const previewForm = new FormData(); previewForm.append("file", file);
+  const previewResponse = await authFetch("/api/audit/preview", { method: "POST", body: previewForm });
+  if (!previewResponse.ok) throw new Error(await parseErrorResponse(previewResponse, "Impossibile leggere le combinazioni DVW"));
+  const preview = await previewResponse.json();
+  const mapping = await chooseCombinationMappings(preview, async () => {
+    const again = new FormData(); again.append("file", file);
+    const response = await authFetch("/api/audit/preview", { method: "POST", body: again });
+    if (!response.ok) throw new Error(await parseErrorResponse(response, "Impossibile ricaricare l'anteprima"));
+    return response.json();
+  });
+  if (mapping === null) return false;
   const formData = new FormData();
   formData.append("file", file);
+  formData.append("combination_mappings", mapping);
   const data = await submitMatchAudit(options => {
     for (const [key, value] of Object.entries(options)) formData.set(key, value);
     return authFetch(`/api/admin/matches/${matchId}/reload`, { method: "POST", body: formData });
@@ -2605,8 +2738,9 @@ function showZoneEvents(title, events) {
   modal.querySelector('.zone-dialog-count').textContent=`${events.length} attacchi`;
   const undetermined = title.startsWith('Rotazione non determinata');
   modal.classList.toggle('zone-events-undetermined', undetermined);
-  modal.querySelector('thead').innerHTML=`<tr><th>Giornata</th><th>Gara</th><th>Utenza scout</th><th>Set</th><th>Indice [3SCOUT]</th><th>Giocatrice</th><th>Codice</th>${undetermined?'<th>Causa</th>':''}</tr>`;
-  modal.querySelector('tbody').innerHTML=events.map(e=>`<tr><td>${escapeHtml(String(e.round ?? '—'))}</td><td>${escapeHtml(`${e.home || ''} – ${e.away || ''}`)}</td><td>${escapeHtml(e.scout_user || '—')}</td><td>${escapeHtml(String(e.set_number ?? '—'))}</td><td>${escapeHtml(String(e.event_index ?? '—'))}</td><td>${escapeHtml(e.player || '')}</td><td>${escapeHtml(e.code || '')}</td>${undetermined?`<td>${escapeHtml(e.cause || 'Causa non determinabile')}</td>`:''}</tr>`).join('');
+  const hasConversion = events.some(e => e.combo_destination_code || e.classification_incomplete);
+  modal.querySelector('thead').innerHTML=`<tr><th>Giornata</th><th>Gara</th><th>Utenza scout</th><th>Set</th><th>Indice [3SCOUT]</th><th>Giocatrice</th><th>Codice originale</th>${hasConversion?'<th>Combinazione di destinazione</th>':''}${undetermined?'<th>Causa</th>':''}</tr>`;
+  modal.querySelector('tbody').innerHTML=events.map(e=>`<tr><td>${escapeHtml(String(e.round ?? '—'))}</td><td>${escapeHtml(`${e.home || ''} – ${e.away || ''}`)}</td><td>${escapeHtml(e.scout_user || '—')}</td><td>${escapeHtml(String(e.set_number ?? '—'))}</td><td>${escapeHtml(String(e.event_index ?? '—'))}</td><td>${escapeHtml(e.player || '')}</td><td>${escapeHtml(e.code || '')}</td>${hasConversion?`<td>${escapeHtml(e.combo_destination_code || e.classification_reason || '—')}</td>`:''}${undetermined?`<td>${escapeHtml(e.cause || 'Causa non determinabile')}</td>`:''}</tr>`).join('');
   modal.dataset.scrollY=String(window.scrollY); modal.dataset.bodyPaddingRight=document.body.style.paddingRight;
   document.documentElement.style.setProperty('--zone-scrollbar-compensation',`${Math.max(0,window.innerWidth-document.documentElement.clientWidth)}px`);
   document.body.classList.add('zone-dialog-open'); modal.classList.add('open'); modal.querySelector('[data-close]').focus();

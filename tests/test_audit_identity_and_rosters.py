@@ -1,4 +1,5 @@
 from contextlib import closing
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -253,3 +254,75 @@ def test_match_role_overrides_official_libero_and_confirmed_changes_stay_notes(a
     logs = admin_client.get(match_view + "/logs").json()
     assert len(logs) == 2 and all(entry["parsed_status"] == "OK" for entry in logs)
     assert admin_client.get("/api/matches").json()[0]["logs_count"] == 0
+
+
+def test_manual_combination_mapping_pins_conversion_and_reuses_it(admin_client):
+    reference = ("[3MATCH]\n01/01/2026;12:00;S;B1F\n[3TEAMS]\nR;Ref\nX;Other\n"
+                "[3ATTACKCOMBINATION]\nP2;2;L;T;Tempo riferimento;;0;1;B;;\n")
+    response = admin_client.post("/api/admin/combination-reference",
+                                 files={"file": ("reference.dvw", reference.encode(), "text/plain")})
+    assert response.status_code == 200, response.text
+
+    source = ("[3MATCH]\n01/01/2026;12:00;S;B1F\n[3TEAMS]\nGPS26;Home Team\nVOL26;Away Team\n"
+              "[3SET]\nTrue;25-20;22;\n[3ATTACKCOMBINATION]\nXX;3;R;T;Attacco test;;0;1;B;;\n"
+              "[3SETTERCALL]\nK1;;Veloce avanti;;0;1;2;3;;;\n")
+    def scout_line(code):
+        columns = [""] * 26
+        columns[0] = code
+        columns[8] = "1"
+        columns[14:20] = ["1", "2", "3", "4", "5", "6"]
+        columns[20:26] = ["11", "12", "13", "14", "15", "16"]
+        return ";".join(columns)
+    source += "[3SCOUT]\n" + scout_line("*01AO/XX~3~~T~~1") + "\n" + scout_line("*05E+K1C") + "\n"
+    filename = "&01_GPS-VOL_Vicenza_b1fb_26_s.dvw"
+    preview = admin_client.post("/api/audit/preview", files={"file": (filename, source.encode(), "text/plain")})
+    assert preview.status_code == 200, preview.text
+    combo = preview.json()["combination_conversion"]["combinations"][0]
+    assert combo["code"] == "XX" and combo["used"] and combo["mapping_suggestion"] is None
+    missing = admin_client.post("/api/audit/upload", files={"file": (filename, source.encode(), "text/plain")})
+    assert missing.status_code == 409 and missing.json()["detail"]["code"] == "combination_mapping_required"
+    destination = preview.json()["combination_conversion"]["destinations"][0]["code"]
+    mapping = [{"code": "XX", "definition_hash": combo["definition_hash"], "destination_code": destination}]
+    uploaded = admin_client.post("/api/audit/upload", files={"file": (filename, source.encode(), "text/plain")},
+                                 data={"combination_mappings": json.dumps(mapping), "create_new": "true"})
+    assert uploaded.status_code == 200, uploaded.text
+    match_id = uploaded.json()["match_id"]
+    with closing(get_db_connection()) as db:
+        event = db.execute("SELECT combo_code,combo_destination_code,extended_code,combo_definition_hash FROM events WHERE match_id=?", (match_id,)).fetchone()
+        pinned = db.execute("SELECT combination_conversion_version_id FROM matches WHERE id=?", (match_id,)).fetchone()[0]
+        stored = db.execute("SELECT COUNT(*) FROM dvw_table_definitions WHERE match_id=?", (match_id,)).fetchone()[0]
+    assert event["combo_code"] == "XX" and event["combo_destination_code"] == destination
+    assert event["extended_code"] == "*01AO/XX~3~~T~~1" and event["combo_definition_hash"] == combo["definition_hash"]
+    assert pinned and stored == 2
+    event_rows = admin_client.get(f"/api/matches/{match_id}/events").json()
+    setter_event = next(row for row in event_rows if row["skill"] == "E")
+    assert setter_event["setter_call_code"] == "K1"
+    assert setter_event["setter_call_source_definitions"][0]["fields"][2] == "Veloce avanti"
+    with closing(get_db_connection()) as db:
+        db.execute("DELETE FROM dvw_table_definitions WHERE match_id=?", (match_id,))
+        db.execute("UPDATE events SET combo_definition_hash=NULL,setter_call_code=NULL,setter_call_definition_hash=NULL WHERE match_id=?", (match_id,))
+        db.commit()
+    recovered = admin_client.post("/api/admin/combination-tables/recover-archived")
+    assert recovered.status_code == 200 and recovered.json()["recovered"][0]["match_id"] == match_id
+    with closing(get_db_connection()) as db:
+        assert db.execute("SELECT COUNT(*) FROM dvw_table_definitions WHERE match_id=?", (match_id,)).fetchone()[0] == 2
+        assert db.execute("SELECT setter_call_code FROM events WHERE match_id=? AND skill='E'", (match_id,)).fetchone()[0] == "K1"
+
+    changed_source = source.replace("Attacco test", "Attacco modificato")
+    canceled_replacement = admin_client.post(f"/api/admin/matches/{match_id}/reload",
+                                             files={"file": (filename, changed_source.encode(), "text/plain")})
+    assert canceled_replacement.status_code == 409
+    assert canceled_replacement.json()["detail"]["code"] == "combination_mapping_required"
+    with closing(get_db_connection()) as db:
+        assert db.execute("SELECT combination_conversion_version_id FROM matches WHERE id=?", (match_id,)).fetchone()[0] == pinned
+        assert db.execute("SELECT COUNT(*) FROM events WHERE match_id=?", (match_id,)).fetchone()[0] == 2
+
+    next_filename = "&02_GPS-VOL_Vicenza_b1fb_26_s.dvw"
+    next_preview = admin_client.post("/api/audit/preview", files={"file": (next_filename, source.encode(), "text/plain")}).json()
+    assert next_preview["combination_conversion"]["reuse_conversion_version_id"] == pinned
+    assert next_preview["combination_conversion"]["combinations"][0]["mapping_suggestion"] == destination
+    reused = admin_client.post("/api/audit/upload", files={"file": (next_filename, source.encode(), "text/plain")},
+                               data={"combination_mappings": "[]", "create_new": "true"})
+    assert reused.status_code == 200, reused.text
+    with closing(get_db_connection()) as db:
+        assert db.execute("SELECT combination_conversion_version_id FROM matches WHERE id=?", (reused.json()["match_id"],)).fetchone()[0] == pinned

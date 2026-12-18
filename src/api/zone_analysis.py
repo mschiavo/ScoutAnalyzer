@@ -1,5 +1,6 @@
 """On-demand zone summaries over the confirmed team history."""
 from collections import Counter, defaultdict
+import json
 import re
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -157,7 +158,7 @@ def _metrics(events):
 
 def _match_attacks(cursor, match_id, team_id):
     cursor.execute("""SELECT m.home_team_id,m.away_team_id,COALESCE(m.giornata,cf.round_number) giornata,
-        m.match_code,m.source_match_code,m.storage_path,
+        m.match_code,m.source_match_code,m.storage_path,m.combination_conversion_version_id,
         h.name home_name,a.name away_name FROM matches m JOIN teams h ON h.id=m.home_team_id
         JOIN teams a ON a.id=m.away_team_id LEFT JOIN calendar_fixtures cf ON cf.id=m.fixture_id WHERE m.id=?""", (match_id,))
     match = cursor.fetchone()
@@ -181,6 +182,11 @@ def _match_attacks(cursor, match_id, team_id):
         LEFT JOIN actions a ON a.id=e.action_id LEFT JOIN rotations r ON r.id=e.rotation_id
         WHERE e.match_id=? ORDER BY e.set_id,e.event_index""", (match_id,))
     events = [dict(r) for r in cursor.fetchall()]
+    cursor.execute("SELECT table_kind,source_code,definition_hash,fields_json FROM dvw_table_definitions WHERE match_id=?", (match_id,))
+    table_definitions = defaultdict(list)
+    for row in cursor.fetchall():
+        table_definitions[(row["table_kind"], row["source_code"])].append({
+            "definition_hash": row["definition_hash"], "fields": json.loads(row["fields_json"])})
     # Prefer the stored action boundaries; imported DVWs without them are grouped
     # from their score markers so setter and serve contacts remain in the sequence.
     output = []
@@ -248,10 +254,22 @@ def _match_attacks(cursor, match_id, team_id):
             setter_attribution = ("direct" if direct_setter_attack else "setter" if pending_setter_role == "P"
                                   else "other" if pending_setter_role is not None else "unknown")
             zone = event["start_zone"]
-            category = _attack_category(event.get("combo_code"), player.get("role"), zone)
+            mapped_combo = (event.get("combo_destination_code") if match["combination_conversion_version_id"]
+                            else event.get("combo_code"))
+            category = _attack_category(mapped_combo, player.get("role"), zone)
+            conversion_incomplete = bool(match["combination_conversion_version_id"] and event.get("combo_code")
+                                         and not event.get("combo_destination_code"))
             output.append(dict(id=event["id"], match_id=match_id, round=round_no, home=match["home_name"], away=match["away_name"],
                                scout_user=scout_user or "—", set_number=event["set_number"],
                                event_index=event["event_index"], category=category, combo_code=event.get("combo_code"),
+                               combo_destination_code=event.get("combo_destination_code"),
+                               combo_definition_hash=event.get("combo_definition_hash"),
+                               combo_source_definitions=table_definitions[("attack_combination", event.get("combo_code"))],
+                               setter_call_code=event.get("setter_call_code"),
+                               setter_call_definition_hash=event.get("setter_call_definition_hash"),
+                               setter_call_source_definitions=table_definitions[("setter_call", event.get("setter_call_code"))],
+                               classification_incomplete=conversion_incomplete,
+                               classification_reason=("Combinazione senza associazione confermata" if conversion_incomplete else None),
                                evaluation=event["evaluation"], setter=setter,
                                rotation=rotation, phase="change" if event["id"] == first_attack else "counterattack",
                                first=event["id"] == first_attack, reception=reception,

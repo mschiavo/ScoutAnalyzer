@@ -19,6 +19,8 @@ class DVWParser:
         self.players_home: List[Dict[str, Any]] = []
         self.players_visiting: List[Dict[str, Any]] = []
         self.scout_events: List[Dict[str, Any]] = []
+        self.attack_combinations: Dict[str, Any] = {"rows": [], "fingerprint": None}
+        self.setter_calls: Dict[str, Any] = {"rows": [], "fingerprint": None}
 
     def parse(self) -> Dict[str, Any]:
         if not os.path.exists(self.file_path):
@@ -33,7 +35,8 @@ class DVWParser:
 
         current_section = None
         for line in lines:
-            line_str = line.strip()
+            line_content = line.rstrip("\r\n")
+            line_str = line_content.strip()
             if not line_str:
                 continue
 
@@ -41,13 +44,17 @@ class DVWParser:
                 current_section = line_str[1:-1].upper()
                 self.sections[current_section] = []
             elif current_section:
-                self.sections[current_section].append(line_str)
+                self.sections[current_section].append(line_content if current_section in ("3ATTACKCOMBINATION", "3SETTERCALL") else line_str)
 
         self._parse_match()
         self._parse_teams()
         self._parse_sets()
         self._parse_players()
         self._parse_scout()
+        from src.dvw_tables import parse_definition_rows
+        self.attack_combinations = parse_definition_rows(self.sections.get("3ATTACKCOMBINATION", []))
+        self.setter_calls = parse_definition_rows(self.sections.get("3SETTERCALL", []))
+        self._attach_definition_provenance()
 
         return {
             "match_info": self.match_info,
@@ -56,6 +63,8 @@ class DVWParser:
             "players_home": self.players_home,
             "players_visiting": self.players_visiting,
             "events": self.scout_events,
+            "attack_combinations": self.attack_combinations,
+            "setter_calls": self.setter_calls,
             "scout_lines_count": len(self.scout_events)
         }
 
@@ -492,3 +501,23 @@ class DVWParser:
                     # Note o righe di coda tra marker e sestetto restano nel set chiuso.
                     event["set_number"] = current_set
                 self.scout_events.append(event)
+
+    def _attach_definition_provenance(self):
+        """Link source table definitions to event codes without altering raw DVW codes."""
+        attack = {}
+        for row in self.attack_combinations["rows"]:
+            attack.setdefault(row["code"], set()).add(row["definition_hash"])
+        setter = {}
+        for row in self.setter_calls["rows"]:
+            setter.setdefault(row["code"], set()).add(row["definition_hash"])
+        for event in self.scout_events:
+            combo = event.get("combo_code")
+            definitions = attack.get(combo, set())
+            event["combo_definition_hash"] = next(iter(definitions)) if len(definitions) == 1 else None
+            event["setter_call_code"] = None
+            event["setter_call_definition_hash"] = None
+            if event.get("skill") == "E" and combo:
+                # Setter call is encoded in the extension of a set event, not an attack combination.
+                event["setter_call_code"] = combo
+                candidates = setter.get(combo, set())
+                event["setter_call_definition_hash"] = next(iter(candidates)) if len(candidates) == 1 else None

@@ -40,6 +40,7 @@ class AuditFileRequest(BaseModel):
     giornata: Optional[str] = None
     create_new: bool = False
     roster_policy: Literal["ask", "add", "skip"] = "ask"
+    combination_mappings: Optional[str] = None
 
 class RosterSyncRequest(BaseModel):
     team_code: Optional[str] = None
@@ -335,12 +336,120 @@ async def preview_audit_file(file: UploadFile = File(...), current_user: User = 
         except Exception as error:
             raise HTTPException(status_code=400, detail=f"File DVW non leggibile: {error}") from error
     round_number, _ = scout_filename_metadata(filename)
+    conn = get_db_connection()
+    from src.combination_conversion import preview_conversion
+    conversion = preview_conversion(conn, filename, parsed)
+    conn.close()
     return {
         "filename": filename,
         "round": round_number,
         "teams": parsed.get("teams", {}),
         "events_count": len(parsed.get("events", [])),
+        "attack_combinations": parsed.get("attack_combinations", {}),
+        "setter_calls": parsed.get("setter_calls", {}),
+        "combination_conversion": conversion,
     }
+
+
+@router.post("/admin/combination-reference")
+async def upload_combination_reference(file: UploadFile = File(...), current_user: User = Depends(require_admin)):
+    filename = os.path.basename(file.filename or "reference.dvw")
+    content = await file.read()
+    with tempfile.TemporaryDirectory() as temporary_dir:
+        path = os.path.join(temporary_dir, "reference.dvw")
+        with open(path, "wb") as stream:
+            stream.write(content)
+        try:
+            parsed = DVWParser(path).parse()
+        except Exception as error:
+            raise HTTPException(status_code=400, detail=f"DVW di riferimento non leggibile: {error}") from error
+    from src.combination_conversion import store_reference
+    conn = get_db_connection()
+    try:
+        version_id = store_reference(conn, parsed, filename, current_user.id)
+    except ValueError as error:
+        conn.close()
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    conn.close()
+    return {"reference_version_id": version_id, "fingerprint": parsed["attack_combinations"]["fingerprint"],
+            "combinations_count": len(parsed["attack_combinations"]["rows"])}
+
+
+@router.post("/admin/combination-conversion/preview-file")
+def preview_combination_conversion_file(payload: AuditFileRequest, current_user: User = Depends(require_admin)):
+    path = payload.file_path.strip().strip('"')
+    if not os.path.isfile(path):
+        raise HTTPException(status_code=400, detail="File DVW non trovato.")
+    try:
+        parsed = DVWParser(path).parse()
+    except Exception as error:
+        raise HTTPException(status_code=400, detail=f"File DVW non leggibile: {error}") from error
+    filename = os.path.basename(path)
+    conn = get_db_connection()
+    from src.combination_conversion import preview_conversion
+    conversion = preview_conversion(conn, filename, parsed)
+    conn.close()
+    return {"filename": filename, "attack_combinations": parsed.get("attack_combinations", {}),
+            "setter_calls": parsed.get("setter_calls", {}), "combination_conversion": conversion}
+
+
+@router.get("/admin/combination-reference")
+def get_combination_reference(current_user: User = Depends(require_admin)):
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute("SELECT r.* FROM active_combination_reference a JOIN combination_reference_versions r ON r.id=a.reference_version_id WHERE a.singleton=1")
+    row = cursor.fetchone()
+    conn.close()
+    return dict(row) if row else {"reference_version_id": None}
+
+
+@router.post("/admin/combination-tables/recover-archived")
+def recover_archived_combination_tables(current_user: User = Depends(require_admin)):
+    """Backfill source-table provenance from immutable DVWs already in managed storage."""
+    from src.storage_manager import StorageManager
+    storage = StorageManager()
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute("""SELECT m.id,m.storage_path FROM matches m WHERE m.storage_path IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM dvw_table_definitions d WHERE d.match_id=m.id) ORDER BY m.id""")
+    targets = [dict(row) for row in cursor.fetchall()]
+    conn.close()
+    recovered, missing, errors = [], [], []
+    for target in targets:
+        try:
+            content = storage.get_dvw_bytes(target["storage_path"])
+            with tempfile.TemporaryDirectory() as temporary_dir:
+                path = os.path.join(temporary_dir, "archived-source.dvw")
+                with open(path, "wb") as stream:
+                    stream.write(content)
+                parsed = DVWParser(path).parse()
+            db = get_db_connection()
+            cur = db.cursor()
+            cur.execute("SELECT 1 FROM dvw_table_definitions WHERE match_id=? LIMIT 1", (target["id"],))
+            if cur.fetchone():
+                db.close()
+                continue
+            for kind, table in (("attack_combination", parsed.get("attack_combinations", {})),
+                                ("setter_call", parsed.get("setter_calls", {}))):
+                cur.executemany("""INSERT INTO dvw_table_definitions
+                    (match_id,table_kind,source_code,definition_hash,fields_json,raw_definition,row_ordinal)
+                    VALUES(?,?,?,?,?,?,?)""",
+                    [(target["id"],kind,row["code"],row["definition_hash"],json.dumps(row["fields"],ensure_ascii=False),row["raw"],row["ordinal"])
+                     for row in table.get("rows",[])])
+            for event in parsed.get("events", []):
+                cur.execute("""UPDATE events SET combo_definition_hash=?,setter_call_code=?,setter_call_definition_hash=?
+                    WHERE match_id=? AND event_index=?""", (event.get("combo_definition_hash"),event.get("setter_call_code"),
+                    event.get("setter_call_definition_hash"),target["id"],event["event_index"]))
+            db.commit()
+            db.close()
+            recovered.append({"match_id":target["id"],"attack_combinations":len(parsed.get("attack_combinations",{}).get("rows",[])),
+                              "setter_calls":len(parsed.get("setter_calls",{}).get("rows",[]))})
+        except FileNotFoundError:
+            missing.append(target["id"])
+        except Exception as error:
+            logger.warning("Recupero tabelle DVW fallito per gara %s",target["id"],exc_info=True)
+            errors.append({"match_id":target["id"],"error":str(error)})
+    return {"recovered":recovered,"missing_archives":missing,"errors":errors}
 
 
 def _normalize_calendar_team(value):
@@ -355,6 +464,7 @@ async def upload_fixture_scout_file(
     side: Literal["HOME", "AWAY"],
     file: UploadFile = File(...),
     replace_existing: bool = Form(False),
+    combination_mappings: Optional[str] = Form(None),
     current_user: User = Depends(require_upload_access),
 ):
     import tempfile
@@ -372,7 +482,7 @@ async def upload_fixture_scout_file(
     except Exception:
         conn.close()
         raise
-    cursor.execute("SELECT id, storage_path, COALESCE(source_match_code,match_code) AS original_code FROM matches WHERE fixture_id = ? AND scout_side = ?", (fixture_id, side))
+    cursor.execute("SELECT id, storage_path, COALESCE(source_match_code,match_code) AS original_code, combination_conversion_version_id FROM matches WHERE fixture_id = ? AND scout_side = ?", (fixture_id, side))
     existing = cursor.fetchone()
     conn.close()
     if existing and not replace_existing:
@@ -422,6 +532,19 @@ async def upload_fixture_scout_file(
             "message": f"Le squadre nel DVW ({home_label} - {away_label}) non corrispondono alla fixture ({fixture['home_name']} - {fixture['away_name']}).",
         })
 
+    from src.combination_conversion import prepare_conversion, preview_conversion
+    conn = get_db_connection()
+    conversion_preview = preview_conversion(conn, filename, parsed)
+    conn.close()
+    try:
+        prepare_conversion(parsed, conversion_preview, combination_mappings)
+    except ValueError as error:
+        if str(error) == "combination_reference_missing":
+            raise HTTPException(status_code=409, detail={"code": "combination_reference_missing", "message": "Carica prima il DVW di riferimento delle combinazioni (operazione riservata ad ADMIN)."}) from error
+        raise HTTPException(status_code=409, detail={"code": "combination_mapping_required", "message": str(error), "conversion": conversion_preview}) from error
+    if parsed.get("combination_conversion"):
+        parsed["combination_conversion"]["confirmed_by"] = current_user.id
+
     resolved_ids = None
     if len(expected_ids) == 2:
         # Preserve the order used by the DVW, including away-first scouts.
@@ -448,9 +571,10 @@ async def upload_fixture_scout_file(
             cursor = conn.cursor()
             cursor.execute("""
                 INSERT INTO scout_file_revisions
-                    (match_id, fixture_id, scout_side, original_filename, storage_path, file_hash, archived_by)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
-            """, (existing["id"], fixture_id, side, old_name, backup_path, old_hash, current_user.id))
+                    (match_id, fixture_id, scout_side, original_filename, storage_path, file_hash, combination_conversion_version_id, archived_by)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """, (existing["id"], fixture_id, side, old_name, backup_path, old_hash,
+                  existing["combination_conversion_version_id"], current_user.id))
             conn.commit()
             conn.close()
         except Exception as error:
@@ -606,7 +730,8 @@ def get_match_events(
     query = """
         SELECT 
             e.id, e.set_id, ms.set_number, e.event_index, e.team_code, e.shirt_number,
-            e.skill, e.skill_type, e.evaluation, e.combo_code, e.target_attacker,
+            e.skill, e.skill_type, e.evaluation, e.combo_code, e.combo_destination_code,
+            e.combo_definition_hash, e.setter_call_code, e.setter_call_definition_hash, e.target_attacker,
             e.start_zone, e.end_zone, e.end_subzone, e.extended_code, e.video_frame,
             e.video_file_number, e.scout_entry_time,
             e.home_setter_pos, e.away_setter_pos,
@@ -631,12 +756,19 @@ def get_match_events(
 
     c.execute(query, params)
     events = []
+    event_rows = c.fetchall()
+    c.execute("SELECT table_kind,source_code,definition_hash,fields_json,raw_definition FROM dvw_table_definitions WHERE match_id=?", (match_id,))
+    table_definitions = {}
+    for definition in c.fetchall():
+        table_definitions.setdefault((definition["table_kind"], definition["source_code"]), []).append({
+            "definition_hash": definition["definition_hash"], "fields": json.loads(definition["fields_json"]),
+            "raw_definition": definition["raw_definition"]})
     last_home_lineup = [None] * 6
     last_away_lineup = [None] * 6
     last_home_setter_pos = None
     last_away_setter_pos = None
 
-    for r in c.fetchall():
+    for r in event_rows:
         d = dict(r)
         end_marker = re.fullmatch(r"\*\*(\d+)(?:SET)?", d.get("extended_code") or "", re.IGNORECASE)
         if end_marker:
@@ -655,6 +787,8 @@ def get_match_events(
 
         d["home_lineup"] = list(last_home_lineup)
         d["away_lineup"] = list(last_away_lineup)
+        d["combo_source_definitions"] = table_definitions.get(("attack_combination", d.get("combo_code")), [])
+        d["setter_call_source_definitions"] = table_definitions.get(("setter_call", d.get("setter_call_code")), [])
         if d.get("home_setter_pos") is None and last_home_setter_pos is not None:
             d["home_setter_pos"] = last_home_setter_pos
         if d.get("away_setter_pos") is None and last_away_setter_pos is not None:
@@ -853,13 +987,25 @@ def get_match_logs(match_id: int, current_user: User = Depends(verify_match_acce
     return rows
 
 def _audit_dvw(content, filename, path, campionato, categoria, girone, giornata, roster_policy, create_new,
-               replace_match_id=None):
+               replace_match_id=None, combination_mappings=None, user_id=None):
     from src.storage_manager import StorageManager, build_storage_key
 
     parsed = DVWParser(path).parse()
     match_code = os.path.splitext(filename)[0]
     match_info = parsed.setdefault("match_info", {})
     match_info["match_code"] = match_code
+    from src.combination_conversion import prepare_conversion, preview_conversion
+    conn = get_db_connection()
+    conversion_preview = preview_conversion(conn, filename, parsed)
+    conn.close()
+    try:
+        prepare_conversion(parsed, conversion_preview, combination_mappings)
+    except ValueError as error:
+        if str(error) == "combination_reference_missing":
+            raise HTTPException(status_code=409, detail={"code": "combination_reference_missing", "message": "Carica prima il DVW di riferimento delle combinazioni (operazione riservata ad ADMIN)."}) from error
+        raise HTTPException(status_code=409, detail={"code": "combination_mapping_required", "message": str(error), "conversion": conversion_preview}) from error
+    if parsed.get("combination_conversion"):
+        parsed["combination_conversion"]["confirmed_by"] = user_id
     filename_round, _ = scout_filename_metadata(match_code)
     old_storage_path = None
     if replace_match_id is not None:
@@ -943,6 +1089,7 @@ async def audit_upload(
     giornata: Optional[str] = Form(None),
     create_new: bool = Form(False),
     roster_policy: Literal["ask", "add", "skip"] = Form("ask"),
+    combination_mappings: Optional[str] = Form(None),
     current_user: User = Depends(require_upload_access)
 ):
     import tempfile
@@ -973,7 +1120,7 @@ async def audit_upload(
                         detail="Puoi caricare solo gare che coinvolgono almeno una squadra assegnata al tuo profilo."
                     )
             return _audit_dvw(content, filename, path, campionato, categoria, girone, giornata,
-                              roster_policy, create_new)
+                              roster_policy, create_new, combination_mappings=combination_mappings, user_id=current_user.id)
         except HTTPException:
             raise
         except Exception as error:
@@ -985,6 +1132,7 @@ async def reload_match_file(
     match_id: int,
     file: UploadFile = File(...),
     roster_policy: Literal["ask", "add", "skip"] = Form("ask"),
+    combination_mappings: Optional[str] = Form(None),
     current_user: User = Depends(require_admin)
 ):
     import tempfile
@@ -1014,7 +1162,7 @@ async def reload_match_file(
             stream.write(content)
         try:
             return _audit_dvw(content, filename, path, season, category, group, round_number,
-                              roster_policy, False, replace_match_id=match_id)
+                              roster_policy, False, replace_match_id=match_id, combination_mappings=combination_mappings, user_id=current_user.id)
         except HTTPException:
             raise
         except Exception as error:
@@ -1030,7 +1178,8 @@ def audit_file(payload: AuditFileRequest, current_user: User = Depends(require_a
         with open(path, "rb") as stream:
             return _audit_dvw(stream.read(), os.path.basename(path), path, payload.campionato,
                               payload.categoria, payload.girone, payload.giornata,
-                              payload.roster_policy, payload.create_new)
+                          payload.roster_policy, payload.create_new,
+                          combination_mappings=payload.combination_mappings, user_id=current_user.id)
     except HTTPException:
         raise
     except Exception as error:

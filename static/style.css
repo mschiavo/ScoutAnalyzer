@@ -2087,3 +2087,19 @@ table td {
 .zone-unknown-summary strong{font-variant-numeric:tabular-nums}
 .zone-unknown-summary button{appearance:none;padding:2px 6px;border:1px solid #405572;border-radius:4px;background:#1d304b;color:#e8f1ff;font:inherit;cursor:pointer}
 .zone-unknown-summary button:hover,.zone-unknown-summary button:focus-visible{background:#28598d;color:#fff}
+.combination-mapping-review { margin: 12px 0; padding: 12px; border: 1px solid var(--tblr-border-color, #dce1e7); border-radius: 6px; }
+.combination-map-list { margin: 10px 0; }
+.combination-map-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(210px, 30%); gap: 12px; align-items: center; padding: 8px; border-bottom: 1px solid var(--tblr-border-color, #e5e7eb); }
+.combination-map-row.is-used { background: color-mix(in srgb, #16805d 7%, transparent); }
+.combination-map-row small { display: block; color: var(--tblr-secondary, #667085); overflow-wrap: anywhere; }
+.combination-map-row em { font-size: .8em; color: #16794c; font-style: normal; }
+.combination-conversion-dialog { width: min(900px, calc(100vw - 32px)); max-width: 900px; max-height: calc(100vh - 32px); padding: 0; border: 0; border-radius: 8px; box-shadow: 0 18px 60px #10182855; }
+.combination-conversion-dialog::backdrop { background: #10182888; }
+.combination-conversion-form { display: flex; flex-direction: column; max-height: calc(100vh - 32px); }
+.combination-conversion-form header, .combination-conversion-form footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 20px; border-bottom: 1px solid #dce1e7; }
+.combination-conversion-form footer { border-top: 1px solid #dce1e7; border-bottom: 0; justify-content: flex-end; }
+.combination-conversion-form h3 { margin: 0; }
+.combination-conversion-form > p { padding: 0 20px; }
+.conversion-rows { overflow: auto; padding: 0 20px; }
+.combination-conversion-form .combination-map-row { grid-template-columns: minmax(0, 1fr) minmax(240px, 32%); }
+.combination-conversion-form .conversion-error { margin-right: auto; color: #b42318; }
