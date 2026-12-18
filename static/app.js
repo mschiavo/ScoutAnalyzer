@@ -2555,7 +2555,8 @@ function renderZoneCourt(title, data) {
     return `${formatted.startsWith('-') ? `−${formatted.slice(1)}` : formatted}%`;
   };
   const box = (key, label) => `<button type="button" class="zone-cell ${cells[key].highlight || ''}" data-zone-cell="${key}" data-zone-court="${title}" ${cells[key].count ? '' : 'disabled'} aria-label="${title}, ${label}, ${cells[key].count} attacchi"><span class="zone-number">${label}</span><strong>${cells[key].count}</strong><span class="zone-share">${pct(cells[key].distribution)}</span><small>%# ${pct(cells[key].point)}</small><small>%Eff. ${pct(cells[key].efficiency)}</small></button>`;
-  return `<article class="zone-court"><header><h3>${title}</h3><span>${data.attacks} attacchi</span></header><div class="zone-net" aria-label="Rete"></div><div class="zone-grid"><div class="zone-row">${[4,3,2].map(n => box(String(n),n)).join('')}</div><div class="zone-row zone-back">${[7,8,9].map(n => box(String(n),n)).join('')}</div><div class="zone-row">${[5,6,1].map(n => box(String(n),n)).join('')}</div></div><div class="zone-extras">${box('sets','Palleggi')}${box('unknown','Senza zona')}</div></article>`;
+  const unknownCount = cells.unknown.count;
+  return `<article class="zone-court"><header><h3>${title}</h3><span>${data.attacks} attacchi</span></header><div class="zone-net" aria-label="Rete"></div><div class="zone-grid"><div class="zone-row">${[4,3,2].map(n => box(String(n),n)).join('')}</div><div class="zone-row zone-back">${[7,8,9].map(n => box(String(n),n)).join('')}</div><div class="zone-row">${[5,6,1].map(n => box(String(n),n)).join('')}</div></div><div class="zone-extras">${box('sets','Palleggi')}${box('rigore','Rigore')}${box('other','Altro')}</div><div class="zone-unknown-summary"><span>Attacchi senza zona</span><strong>${unknownCount}</strong>${unknownCount ? `<button type="button" data-zone-cell="unknown" data-zone-court="${title}">Dettaglio</button>` : ''}</div></article>`;
 }
 async function loadZoneAnalysis() {
   const teamId = document.getElementById('zone-team').value;
@@ -2588,7 +2589,8 @@ async function loadZoneAnalysis() {
   courts.querySelectorAll('[data-zone-cell]').forEach(button => button.addEventListener('click', () => {
     const key = button.dataset.zoneCell, court = button.dataset.zoneCourt;
     const events = (data.events || []).filter(e => (!rotated || e.rotation === Number(court.slice(1))) && e.category === key);
-    showZoneEvents(`${court} · ${key === 'sets' ? 'Palleggi' : key === 'unknown' ? 'Senza zona' : `Zona ${key}`}`, events);
+    const categoryLabel = {sets:'Palleggi',rigore:'Rigore',other:'Altro',unknown:'Attacchi senza zona'}[key];
+    showZoneEvents(`${court} · ${categoryLabel || `Zona ${key}`}`, events);
   }));
   const undetermined = data.undetermined_events || [];
   const summary = document.getElementById('zone-undetermined-list');

@@ -4,7 +4,7 @@ from fastapi.testclient import TestClient
 
 from database.setup_db import create_database
 from src.api.auth import User, get_current_user
-from src.api.zone_analysis import _metrics, _rally_groups, _rally_winner, _rotation_observation
+from src.api.zone_analysis import _attack_category, _metrics, _rally_groups, _rally_winner, _rotation_observation
 from src.db import scout_filename_metadata
 from web_app import app
 
@@ -31,11 +31,11 @@ def test_zone_analysis_from_confirmed_history(tmp_path, monkeypatch):
         def action(mid, serve):
             c.execute("INSERT INTO actions(match_id,set_id,azione_index,serving_team) VALUES (?,?,1,?)", (mid,mid,serve))
             return c.execute('SELECT last_insert_rowid()').fetchone()[0]
-        def event(mid, aid, idx, side, shirt, skill, ev=None, zone=None, lineup=(1,2,3,5,6,7), marker=None):
+        def event(mid, aid, idx, side, shirt, skill, ev=None, zone=None, lineup=(1,2,3,5,6,7), marker=None, combo=None):
             columns = ','.join(f'{"home" if side == "*" else "away"}_pos{i}' for i in range(1,7))
             marker_column = 'home_setter_pos' if side == '*' else 'away_setter_pos'
-            c.execute(f"""INSERT INTO events(match_id,set_id,action_id,event_index,team_code,shirt_number,skill,evaluation,start_zone,{marker_column},{columns})
-                VALUES (?,?,?,?,?,?,?,?,?,?, ?,?,?,?,?,?)""", (mid,mid,aid,idx,side,shirt,skill,ev,zone,marker,*lineup))
+            c.execute(f"""INSERT INTO events(match_id,set_id,action_id,event_index,team_code,shirt_number,skill,evaluation,start_zone,combo_code,{marker_column},{columns})
+                VALUES (?,?,?,?,?,?,?,?,?,?,?, ?,?,?,?,?,?)""", (mid,mid,aid,idx,side,shirt,skill,ev,zone,combo,marker,*lineup))
         home_action = action(1,'*')
         event(1,home_action,1,'*',2,'A','#',9)
         aid = action(2,'*')  # Selected team is away and receives.
@@ -47,7 +47,7 @@ def test_zone_analysis_from_confirmed_history(tmp_path, monkeypatch):
         aid2 = action(3,'a')
         event(3,aid2,1,'a',2,'A','#',7)
         event(3,aid2,2,'*',2,'D','+')
-        event(3,aid2,3,'a',3,'A','/',5)
+        event(3,aid2,3,'a',3,'A','/',5,combo='PR')
         event(3,aid2,4,'a',1,'A','#',1)
         event(3,aid2,5,'a',2,'A','+',None, (None,)*6)
         event(3,aid2,6,'a',2,'A','+',2, (4,2,3,5,6,7))  # Setter substitution at the same rotation position.
@@ -61,7 +61,7 @@ def test_zone_analysis_from_confirmed_history(tmp_path, monkeypatch):
         event(2,aid3,13,'a',2,'A','#',3)
         aid4 = action(3,'a')
         event(3,aid4,9,'a',2,'A','#',None,(None,)*6)  # A missing row inherits the reliable set rotation.
-        event(3,aid4,10,'a',4,'A','#',2,(4,1,2,3,5,6),marker=1)  # Marker disambiguates two roster setters in court.
+        event(3,aid4,10,'a',4,'A','#',2,(4,1,2,3,5,6),marker=1,combo='P2')  # P2 overrides setter and physical zone.
         c.execute("UPDATE events SET action_id=NULL WHERE match_id=2 AND event_index BETWEEN 1 AND 5")
     app.dependency_overrides[get_current_user] = lambda: User(id=1,username='admin',role='ADMIN')
     try:
@@ -84,12 +84,20 @@ def test_zone_analysis_from_confirmed_history(tmp_path, monkeypatch):
         assert data['total']['cells']['8']['count'] == 1
         assert data['total']['cells']['9']['count'] == 1
         assert data['total']['cells']['7']['count'] == 1
-        assert data['total']['cells']['3']['count'] == 2
-        assert data['total']['cells']['sets']['count'] == 2
+        assert data['total']['cells']['3']['count'] == 1
+        assert data['total']['cells']['sets']['count'] == 1
+        assert data['total']['cells']['rigore']['count'] == 1
+        assert data['total']['cells']['other']['count'] == 1
         assert data['total']['cells']['unknown']['count'] == 2
         assert data['total']['cells']['2']['count'] == 1
         assert data['total']['cells']['4']['count'] == 1
         assert data['undetermined'] == 0
+        p2 = next(event for event in data['events'] if event['match_id'] == 3 and event['event_index'] == 10)
+        assert p2['category'] == 'other' and p2['combo_code'] == 'P2'
+        pr = next(event for event in data['events'] if event['match_id'] == 3 and event['event_index'] == 3)
+        assert pr['category'] == 'rigore' and pr['combo_code'] == 'PR'
+        for key in ('rigore', 'other'):
+            assert sum(event['category'] == key for event in data['events']) == data['total']['cells'][key]['count']
         inherited = next(event for event in data['events'] if event['match_id'] == 3 and event['event_index'] == 9)
         assert inherited['rotation'] == 1 and inherited['rotation_source'] == 'formazione'
         change = client.get('/api/team-stats/1/zones/attacks?phase=change&rotations=true').json()
@@ -135,6 +143,32 @@ def test_zone_ties_and_zero_denominators():
     ranked = _metrics(events)
     assert ranked['cells']['7']['highlight'] == 'max'
     assert ranked['cells']['8']['highlight'] == ranked['cells']['sets']['highlight'] == 'min'
+
+
+def test_attack_combination_overrides_role_and_zone_exactly():
+    assert _attack_category('P2', 'P', 4) == 'other'
+    assert _attack_category('P2', 'C', 8) == 'other'
+    assert _attack_category('PR', 'P', 4) == 'rigore'
+    assert _attack_category('PR', 'C', None) == 'rigore'
+    assert _attack_category('PL', 'P', 4) == 'sets'
+    assert _attack_category('V3', 'C', 8) == '3'
+    assert _attack_category('P2X', 'P', 4) == 'sets'
+    assert _attack_category('p2', 'C', 8) == '3'
+
+
+def test_rigore_and_palleggi_are_compared_but_altro_and_unknown_are_not():
+    events = ([{'category':'1','evaluation':'#'}] * 2 +
+              [{'category':'rigore','evaluation':'#'}, {'category':'sets','evaluation':'#'}] +
+              [{'category':'other','evaluation':'#'}] +
+              [{'category':'unknown','evaluation':'#'}] * 2)
+    metrics = _metrics(events)
+    assert metrics['attacks'] == 7
+    assert metrics['cells']['other']['distribution'] == 14.3
+    assert metrics['cells']['unknown']['count'] == 2
+    assert metrics['cells']['1']['highlight'] == 'max'
+    assert metrics['cells']['rigore']['highlight'] == metrics['cells']['sets']['highlight'] == 'min'
+    assert metrics['cells']['other']['highlight'] is None
+    assert metrics['cells']['unknown']['highlight'] is None
 
 
 def test_native_rotation_marker_resolves_rotation_without_lineup():

@@ -39,6 +39,14 @@ def test_destination_digit_is_not_invented_start_zone():
     assert event["start_zone"] is None
     assert event["extended_code"] == "*02AQ#~~~~~2"
 
+def test_attack_combination_is_read_from_extended_code_without_changing_original():
+    parser = DVWParser("dummy.dvw")
+    p2 = parser._parse_scout_line("*15AO/P2~3~~T~~1;;;;;;;;1;1;1;;;;;;;;;;;;;;", 164, 1)
+    pr = parser._parse_scout_line("*04AH/PR~5~D;;;;;;;;1;1;1;;;;;;;;;;;;;;", 165, 1)
+    assert p2["combo_code"] == "P2"
+    assert p2["extended_code"] == "*15AO/P2~3~~T~~1"
+    assert pr["combo_code"] == "PR"
+
 def test_parse_special_codes_and_fallback_lineup():
     parser = DVWParser("dummy.dvw")
     # Codice speciale o parziale senza formazioni complete

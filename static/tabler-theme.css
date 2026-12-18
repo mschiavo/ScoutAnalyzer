@@ -76,6 +76,7 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--primary); }
 .bulk-upload-review-item, .calendar-scout-slot { background: #fff; border-color: var(--border-color); }
 .calendar-round-badge { background: #e1f3f0; color: #0c756e; }
 .calendar-slot-loaded { color: #147253; }
+.zone-unknown-summary { color: #435c6a; }
 .court-team-title { fill: #295262; }
 .court-boundary { stroke: #526b79; stroke-width: 2; }
 .court-floor { stroke: #557783; stroke-width: 2; }

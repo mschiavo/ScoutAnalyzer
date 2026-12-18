@@ -108,6 +108,18 @@ def test_zone_metrics_use_compact_italian_labels_and_format():
     assert "new Intl.NumberFormat('it-IT'" in js
     assert "Punto % ${pct" not in js and "Efficienza % ${pct" not in js
 
+def test_zone_analysis_extra_categories_and_no_zone_detail_are_shared_by_the_court():
+    with open("static/app.js", "r", encoding="utf-8") as f:
+        js = f.read()
+    with open("static/style.css", "r", encoding="utf-8") as f:
+        css = f.read()
+    assert "box('sets','Palleggi')" in js
+    assert "box('rigore','Rigore')" in js
+    assert "box('other','Altro')" in js
+    assert "Attacchi senza zona" in js and "data-zone-cell=\"unknown\"" in js
+    assert "repeat(3,minmax(0,1fr))" in css
+    assert "e.category === key" in js
+
 def test_shared_formation_component_has_readable_labels_and_role_markers():
     with open("static/tabler-theme.css", "r", encoding="utf-8") as f:
         css = f.read()

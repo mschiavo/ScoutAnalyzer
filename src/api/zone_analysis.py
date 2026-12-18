@@ -10,13 +10,30 @@ from src.db import get_db_connection
 from src.db import scout_filename_metadata
 
 router = APIRouter(prefix="/api/team-stats", tags=["Zone analysis"])
-ZONES = tuple(str(i) for i in range(1, 10)) + ("sets", "unknown")
+PHYSICAL_ZONES = tuple(str(i) for i in range(1, 10))
+COMPARISON_CATEGORIES = PHYSICAL_ZONES + ("sets", "rigore")
+ZONES = COMPARISON_CATEGORIES + ("other", "unknown")
 ROLE = {"1": "L", "2": "S", "3": "O", "4": "C", "5": "P"}
 
 
 def _role(row):
     value = "L" if row["is_libero"] else row["role_code"]
     return ROLE.get(str(value), value)
+
+
+def _attack_category(combo_code, player_role, start_zone):
+    """Assign one display category, applying exact DVW combination overrides first."""
+    if combo_code == "P2":
+        return "other"
+    if combo_code == "PR":
+        return "rigore"
+    if player_role == "P":
+        return "sets"
+    if player_role == "C":
+        return "3"
+    if isinstance(start_zone, int) and 1 <= start_zone <= 9:
+        return str(start_zone)
+    return "unknown"
 
 
 def _rotation_observation(event, side, roster, lineup_state):
@@ -124,7 +141,7 @@ def _metrics(events):
     for event in events:
         counts[event["category"]][event["evaluation"]] += 1
     total = len(events)
-    positive = [sum(counts[key].values()) for key in ZONES[:-1] if sum(counts[key].values())]
+    positive = [sum(counts[key].values()) for key in COMPARISON_CATEGORIES if sum(counts[key].values())]
     high, low = (max(positive), min(positive)) if positive else (None, None)
     cells = {}
     for key in ZONES:
@@ -134,7 +151,7 @@ def _metrics(events):
                           point=round(100*evaluations["#"]/n, 1) if n else None,
                           efficiency=round(100*(evaluations["#"]-evaluations["="]-evaluations["/"])/n, 1) if n else None,
                           highlight=("max" if n == high else "min" if n == low else None)
-                          if key != "unknown" and n and high != low else None)
+                          if key in COMPARISON_CATEGORIES and n and high != low else None)
     return dict(attacks=total, cells=cells)
 
 
@@ -231,11 +248,11 @@ def _match_attacks(cursor, match_id, team_id):
             setter_attribution = ("direct" if direct_setter_attack else "setter" if pending_setter_role == "P"
                                   else "other" if pending_setter_role is not None else "unknown")
             zone = event["start_zone"]
-            category = ("sets" if player.get("role") == "P" else "3" if player.get("role") == "C"
-                        else str(zone) if isinstance(zone, int) and 1 <= zone <= 9 else "unknown")
+            category = _attack_category(event.get("combo_code"), player.get("role"), zone)
             output.append(dict(id=event["id"], match_id=match_id, round=round_no, home=match["home_name"], away=match["away_name"],
                                scout_user=scout_user or "—", set_number=event["set_number"],
-                               event_index=event["event_index"], category=category, evaluation=event["evaluation"], setter=setter,
+                               event_index=event["event_index"], category=category, combo_code=event.get("combo_code"),
+                               evaluation=event["evaluation"], setter=setter,
                                rotation=rotation, phase="change" if event["id"] == first_attack else "counterattack",
                                first=event["id"] == first_attack, reception=reception,
                                cause=rotation_cause,
