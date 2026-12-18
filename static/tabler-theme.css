@@ -77,8 +77,19 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--primary); }
 .calendar-round-badge { background: #e1f3f0; color: #0c756e; }
 .calendar-slot-loaded { color: #147253; }
 .court-team-title { fill: #295262; }
-.court-net, .net-label { stroke: #c8941d; fill: #a26c0e; }
-.court-line-3m { stroke: #88afb5; }
+.court-boundary { stroke: #526b79; stroke-width: 2; }
+.court-floor { stroke: #557783; stroke-width: 2; }
+.court-net { stroke: #b77600; stroke-width: 4; }
+.net-label { stroke: none; fill: #805500; }
+.court-line-3m { stroke: #718e99; stroke-width: 2; stroke-opacity: 1; }
+.player-node .p-name { fill: #21384a; font-size: 10.5px; font-weight: 700; stroke: #e8f4f3; stroke-width: 2px; stroke-linejoin: round; paint-order: stroke fill; }
+.player-node .z-label { fill: #4b6575; font-size: 10px; font-weight: 700; opacity: 1; }
+.player-role-marker circle { stroke: #fff; stroke-width: 1.25; }
+.player-role-marker text { font-size: 8px; font-weight: 900; text-anchor: middle; fill: #fff; stroke: none; }
+.player-role-marker.setter circle { fill: #c48a00; }
+.player-role-marker.setter text { fill: #17212b; }
+.player-role-marker.server circle { fill: #087c9d; }
+.player-role-marker.libero circle { fill: #8437b3; }
 .bulk-review-warning.is-error, .error-tag, .login-error { color: #ad3434; }
 .bulk-review-warning.is-warning { color: #805c0a; }
 .modal-backdrop { background: #102a3c96; backdrop-filter: blur(2px); overflow-y: auto; }

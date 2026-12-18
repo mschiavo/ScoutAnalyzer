@@ -904,12 +904,47 @@ function updateZoneNode(nodeId, shirtNum, zoneNum, teamCode, ev) {
   const textName = g.querySelector(".p-name");
   if (textName) {
     if (p && p.last_name) {
-      let lName = p.last_name.trim().toUpperCase();
-      if (lName.length > 9) lName = lName.substring(0, 8) + ".";
+      const lName = p.last_name.trim().toUpperCase();
       textName.textContent = lName;
+      textName.removeAttribute("textLength");
+      textName.removeAttribute("lengthAdjust");
+      const measured = textName.getComputedTextLength();
+      if (measured > 120) {
+        textName.setAttribute("textLength", "120");
+        textName.setAttribute("lengthAdjust", "spacingAndGlyphs");
+      }
     } else {
       textName.textContent = "";
+      textName.removeAttribute("textLength");
+      textName.removeAttribute("lengthAdjust");
     }
+  }
+
+  const markers = g.querySelector(".player-role-markers") || (() => {
+    const layer = document.createElementNS("http://www.w3.org/2000/svg", "g");
+    layer.setAttribute("class", "player-role-markers");
+    layer.setAttribute("aria-hidden", "true");
+    g.appendChild(layer);
+    return layer;
+  })();
+  markers.replaceChildren();
+  const roleMarkers = [];
+  if (g.classList.contains("is-setter")) roleMarkers.push({ label: "P", kind: "setter", x: -18, y: -17 });
+  if (g.classList.contains("is-server")) roleMarkers.push({ label: "⚡", kind: "server", x: 18, y: -17 });
+  if (g.classList.contains("is-libero")) roleMarkers.push({ label: "L", kind: "libero", x: 0, y: 23 });
+  for (const marker of roleMarkers) {
+    const badge = document.createElementNS("http://www.w3.org/2000/svg", "g");
+    badge.setAttribute("class", `player-role-marker ${marker.kind}`);
+    const circle = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+    circle.setAttribute("cx", marker.x);
+    circle.setAttribute("cy", marker.y);
+    circle.setAttribute("r", "9");
+    const label = document.createElementNS("http://www.w3.org/2000/svg", "text");
+    label.setAttribute("x", marker.x);
+    label.setAttribute("y", marker.y + 3);
+    label.textContent = marker.label;
+    badge.append(circle, label);
+    markers.appendChild(badge);
   }
 
   if (p) {
@@ -2514,8 +2549,12 @@ async function loadZoneHistory() {
 let zoneCurrentData = null;
 function renderZoneCourt(title, data) {
   const cells = data.cells;
-  const pct = value => value == null ? '—' : `${value}%`;
-  const box = (key, label) => `<button type="button" class="zone-cell ${cells[key].highlight || ''}" data-zone-cell="${key}" data-zone-court="${title}" ${cells[key].count ? '' : 'disabled'} aria-label="${title}, ${label}, ${cells[key].count} attacchi"><span class="zone-number">${label}</span><strong>${cells[key].count}</strong><span class="zone-share">${pct(cells[key].distribution)}</span><small>Punto % ${pct(cells[key].point)}</small><small>Efficienza % ${pct(cells[key].efficiency)}</small></button>`;
+  const pct = value => {
+    if (value == null) return '—';
+    const formatted = new Intl.NumberFormat('it-IT', {maximumFractionDigits:1}).format(value);
+    return `${formatted.startsWith('-') ? `−${formatted.slice(1)}` : formatted}%`;
+  };
+  const box = (key, label) => `<button type="button" class="zone-cell ${cells[key].highlight || ''}" data-zone-cell="${key}" data-zone-court="${title}" ${cells[key].count ? '' : 'disabled'} aria-label="${title}, ${label}, ${cells[key].count} attacchi"><span class="zone-number">${label}</span><strong>${cells[key].count}</strong><span class="zone-share">${pct(cells[key].distribution)}</span><small>%# ${pct(cells[key].point)}</small><small>%Eff. ${pct(cells[key].efficiency)}</small></button>`;
   return `<article class="zone-court"><header><h3>${title}</h3><span>${data.attacks} attacchi</span></header><div class="zone-net" aria-label="Rete"></div><div class="zone-grid"><div class="zone-row">${[4,3,2].map(n => box(String(n),n)).join('')}</div><div class="zone-row zone-back">${[7,8,9].map(n => box(String(n),n)).join('')}</div><div class="zone-row">${[5,6,1].map(n => box(String(n),n)).join('')}</div></div><div class="zone-extras">${box('sets','Palleggi')}${box('unknown','Senza zona')}</div></article>`;
 }
 async function loadZoneAnalysis() {

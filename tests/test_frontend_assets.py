@@ -100,6 +100,25 @@ def test_zone_analysis_phase_labels():
     assert 'name="zone-phase" value="counterattack"' in html and "Contrattacco" in html
     assert "Break Point" not in html
 
+def test_zone_metrics_use_compact_italian_labels_and_format():
+    with open("static/app.js", "r", encoding="utf-8") as f:
+        js = f.read()
+    assert "<small>%# ${pct(cells[key].point)}</small>" in js
+    assert "<small>%Eff. ${pct(cells[key].efficiency)}</small>" in js
+    assert "new Intl.NumberFormat('it-IT'" in js
+    assert "Punto % ${pct" not in js and "Efficienza % ${pct" not in js
+
+def test_shared_formation_component_has_readable_labels_and_role_markers():
+    with open("static/tabler-theme.css", "r", encoding="utf-8") as f:
+        css = f.read()
+    with open("static/app.js", "r", encoding="utf-8") as f:
+        js = f.read()
+    assert ".player-node .p-name { fill: #21384a" in css
+    assert ".player-node .z-label { fill: #4b6575" in css
+    assert 'roleMarkers.push({ label: "P", kind: "setter"' in js
+    assert 'roleMarkers.push({ label: "⚡", kind: "server"' in js
+    assert 'roleMarkers.push({ label: "L", kind: "libero"' in js
+
 def test_dashboard_anomaly_filter_robustness():
     with open("static/app.js", "r", encoding="utf-8") as f:
         js = f.read()
