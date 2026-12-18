@@ -192,7 +192,8 @@ def test_unknown_roster_requires_choice_and_can_be_skipped(admin_client):
     team = next(team for team in admin_client.get("/api/admin/teams").json() if team["code"] == "NEW26")
     roster_url = f"/api/admin/rosters/{team['id']}"
     assert admin_client.get(roster_url).json() == []
-    added = upload_roster_fixture(admin_client, "&07_NEW-AWY_Rilevatore.dvw", *args[1:], roster_policy="add")
+    added = upload_roster_fixture(admin_client, "&07_NEW-AWY_Rilevatore.dvw", *args[1:],
+                                   roster_policy="add", create_new=True)
     assert added.status_code == 200, added.text
     assert admin_client.get(roster_url).json()[0]["first_name"] == "Anna"
 
@@ -240,7 +241,14 @@ def test_match_role_overrides_official_libero_and_confirmed_changes_stay_notes(a
     match = response.json()
     assert match["events_count"] == 2
     assert len(match["roster_variations"]) == 2
-    assert match["state_issues_count"] == 0
+    state_logs = admin_client.get(f"/api/matches/{match['match_id']}/logs").json()
+    # Il conteggio iniziale include i due avvisi di roster (maglia e ruolo);
+    # dopo la conferma restano note e la rivalidazione non segnala anomalie.
+    assert match["state_issues_count"] == 2
+    assert {row["error_summary"] for row in state_logs} == {
+        "GPS Volley Group Schio, n. 9 Rossi Anna: numero di maglia ufficiale 3.",
+        "GPS Volley Group Schio, n. 9 Rossi Anna: ruolo a referto Schiacciatore, ruolo ufficiale Libero.",
+    }
     url = f"/api/admin/matches/{match['match_id']}"
     assert admin_client.post(url + "/confirm-roster-variations", params={"file_hash": match["file_hash"]}).json()["confirmed"] == 2
 
@@ -258,13 +266,13 @@ def test_match_role_overrides_official_libero_and_confirmed_changes_stay_notes(a
 
 def test_manual_combination_mapping_pins_conversion_and_reuses_it(admin_client):
     reference = ("[3MATCH]\n01/01/2026;12:00;S;B1F\n[3TEAMS]\nR;Ref\nX;Other\n"
-                "[3ATTACKCOMBINATION]\nP2;2;L;T;Tempo riferimento;;0;1;B;;\n")
+                "[3ATTACKCOMBINATION]\nXX;2;L;T;Tempo riferimento;;0;1;B;;\nYY;4;R;T;Seconda combinazione;;0;1;B;;\n")
     response = admin_client.post("/api/admin/combination-reference",
                                  files={"file": ("reference.dvw", reference.encode(), "text/plain")})
     assert response.status_code == 200, response.text
 
     source = ("[3MATCH]\n01/01/2026;12:00;S;B1F\n[3TEAMS]\nGPS26;Home Team\nVOL26;Away Team\n"
-              "[3SET]\nTrue;25-20;22;\n[3ATTACKCOMBINATION]\nXX;3;R;T;Attacco test;;0;1;B;;\n"
+              "[3SET]\nTrue;25-20;22;\n[3ATTACKCOMBINATION]\nXX;3;R;T;Attacco test;;0;1;B;;\nYY;4;R;T;Seconda combinazione;;0;1;B;;\n"
               "[3SETTERCALL]\nK1;;Veloce avanti;;0;1;2;3;;;\n")
     def scout_line(code):
         columns = [""] * 26
@@ -281,8 +289,13 @@ def test_manual_combination_mapping_pins_conversion_and_reuses_it(admin_client):
     assert combo["code"] == "XX" and combo["used"] and combo["mapping_suggestion"] is None
     missing = admin_client.post("/api/audit/upload", files={"file": (filename, source.encode(), "text/plain")})
     assert missing.status_code == 409 and missing.json()["detail"]["code"] == "combination_mapping_required"
-    destination = preview.json()["combination_conversion"]["destinations"][0]["code"]
-    mapping = [{"code": "XX", "definition_hash": combo["definition_hash"], "destination_code": destination}]
+    # Anche con lo stesso codice nella tabella sorgente e in quella di riferimento,
+    # la prima decisione resta esplicita e nessuna opzione viene preselezionata.
+    selectors = preview.json()["combination_conversion"]["combinations"]
+    assert all(row["mapping_suggestion"] is None for row in selectors)
+    destination = next(row["code"] for row in preview.json()["combination_conversion"]["destinations"] if row["code"] == "XX")
+    mapping = [{"code": row["code"], "definition_hash": row["definition_hash"], "destination_code": row["code"]}
+               for row in selectors]
     uploaded = admin_client.post("/api/audit/upload", files={"file": (filename, source.encode(), "text/plain")},
                                  data={"combination_mappings": json.dumps(mapping), "create_new": "true"})
     assert uploaded.status_code == 200, uploaded.text
@@ -293,22 +306,41 @@ def test_manual_combination_mapping_pins_conversion_and_reuses_it(admin_client):
         stored = db.execute("SELECT COUNT(*) FROM dvw_table_definitions WHERE match_id=?", (match_id,)).fetchone()[0]
     assert event["combo_code"] == "XX" and event["combo_destination_code"] == destination
     assert event["extended_code"] == "*01AO/XX~3~~T~~1" and event["combo_definition_hash"] == combo["definition_hash"]
-    assert pinned and stored == 2
+    assert pinned and stored == 3  # due combinazioni e una tabella setter call
     event_rows = admin_client.get(f"/api/matches/{match_id}/events").json()
     setter_event = next(row for row in event_rows if row["skill"] == "E")
     assert setter_event["setter_call_code"] == "K1"
     assert setter_event["setter_call_source_definitions"][0]["fields"][2] == "Veloce avanti"
+    # La sigla K1 non è una definizione globale: conserva la provenienza per DVW.
+    second_scout = source.replace("Home Team", "Other home").replace("Veloce avanti", "Veloce dietro")
+    second_name = "&02_GPS-VOL_Vicenza_b1fb_26_s.dvw"
+    second_upload = admin_client.post("/api/audit/upload", files={"file": (second_name, second_scout.encode(), "text/plain")},
+                                      data={"combination_mappings": "[]", "create_new": "true"})
+    assert second_upload.status_code == 200, second_upload.text
+    second_events = admin_client.get(f"/api/matches/{second_upload.json()['match_id']}/events").json()
+    second_setter_event = next(row for row in second_events if row["skill"] == "E")
+    assert second_setter_event["setter_call_code"] == setter_event["setter_call_code"] == "K1"
+    assert second_setter_event["setter_call_definition_hash"] != setter_event["setter_call_definition_hash"]
+    assert second_setter_event["setter_call_source_definitions"][0]["fields"][2] == "Veloce dietro"
     with closing(get_db_connection()) as db:
         db.execute("DELETE FROM dvw_table_definitions WHERE match_id=?", (match_id,))
         db.execute("UPDATE events SET combo_definition_hash=NULL,setter_call_code=NULL,setter_call_definition_hash=NULL WHERE match_id=?", (match_id,))
         db.commit()
     recovered = admin_client.post("/api/admin/combination-tables/recover-archived")
     assert recovered.status_code == 200 and recovered.json()["recovered"][0]["match_id"] == match_id
+    recovered_again = admin_client.post("/api/admin/combination-tables/recover-archived")
+    assert recovered_again.status_code == 200
+    assert recovered_again.json()["recovered"] == []
     with closing(get_db_connection()) as db:
-        assert db.execute("SELECT COUNT(*) FROM dvw_table_definitions WHERE match_id=?", (match_id,)).fetchone()[0] == 2
+        assert db.execute("SELECT COUNT(*) FROM dvw_table_definitions WHERE match_id=?", (match_id,)).fetchone()[0] == 3
         assert db.execute("SELECT setter_call_code FROM events WHERE match_id=? AND skill='E'", (match_id,)).fetchone()[0] == "K1"
 
     changed_source = source.replace("Attacco test", "Attacco modificato")
+    changed_preview = admin_client.post("/api/audit/preview", files={"file": (filename, changed_source.encode(), "text/plain")})
+    assert changed_preview.status_code == 200
+    changed_rows = changed_preview.json()["combination_conversion"]["combinations"]
+    assert next(row for row in changed_rows if row["code"] == "XX")["mapping_suggestion"] is None
+    assert next(row for row in changed_rows if row["code"] == "YY")["mapping_suggestion"] == "YY"
     canceled_replacement = admin_client.post(f"/api/admin/matches/{match_id}/reload",
                                              files={"file": (filename, changed_source.encode(), "text/plain")})
     assert canceled_replacement.status_code == 409

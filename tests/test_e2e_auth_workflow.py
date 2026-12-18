@@ -2,6 +2,7 @@ import time
 from fastapi.testclient import TestClient
 from web_app import app
 import sqlite3
+from src.ingestion_manager import IngestionManager
 
 client = TestClient(app)
 
@@ -12,7 +13,16 @@ def test_full_auth_multitenant_lifecycle():
     admin_token = res_login.json()["access_token"]
     admin_headers = {"Authorization": f"Bearer {admin_token}"}
 
-    # 2. Creazione utente SCOUT con assegnazione a singola squadra (team_id 1)
+    # 2. Crea una squadra e una gara nel database isolato del test; non dipendere
+    # da righe eventualmente presenti nel database locale dello sviluppatore.
+    IngestionManager().ingest_dvw({
+        "match_info": {"match_code": "E2E_MULTITENANT_MATCH"},
+        "teams": {"home_code": "E2EHOME", "home_name": "E2E Home",
+                  "away_code": "E2EAWAY", "away_name": "E2E Away"},
+        "sets": [], "players_home": [], "players_visiting": [], "events": [],
+    })
+
+    # 3. Creazione utente SCOUT con assegnazione a una squadra del fixture
     res_teams = client.get("/api/admin/teams", headers=admin_headers)
     assert res_teams.status_code == 200
     teams = res_teams.json()

@@ -127,8 +127,15 @@ def test_set_score_margin_rule(tmp_path):
         "teams": {"home_code": "H", "home_name": "Home", "away_code": "A", "away_name": "Away"},
         # Set 1 con soli 24-23 (scarto < 2 e vincente < 25)
         "sets": [{"set_number": 1, "home_score": 24, "away_score": 23, "duration_minutes": 25, "winning_team": "*"}],
-        "players_home": [], "players_visiting": [],
-        "events": []
+        "players_home": [{"number": str(number), "name": f"H{number}"} for number in range(1, 7)],
+        "players_visiting": [{"number": str(number), "name": f"A{number}"} for number in range(7, 13)],
+        # A played set needs a valid formation in order for the score rule to run.
+        "events": [{
+            "event_index": 1, "set_number": 1, "team_code": "*", "shirt_number": 1,
+            "skill": "S", "skill_type": "M", "evaluation": "+", "extended_code": "*01SM+",
+            "is_valid": 1, "home_setter_pos": 1, "away_setter_pos": 1,
+            "home_lineup": [1, 2, 3, 4, 5, 6], "away_lineup": [7, 8, 9, 10, 11, 12]
+        }]
     }
     res = ingester.ingest_dvw(mock_data)
 

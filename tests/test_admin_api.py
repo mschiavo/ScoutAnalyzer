@@ -30,10 +30,15 @@ def test_admin_endpoints_require_admin():
 def test_admin_users_crud_and_teams():
     headers = get_admin_headers()
 
+    for code, name in (("TESTA", "Test A"), ("TESTB", "Test B")):
+        response = client.post("/api/admin/teams", json={"code": code, "name": name}, headers=headers)
+        assert response.status_code == 200
+
     # 1. Lista squadre per selettore
     res_teams = client.get("/api/admin/teams", headers=headers)
     assert res_teams.status_code == 200
-    assert isinstance(res_teams.json(), list)
+    team_ids = [row["id"] for row in res_teams.json() if row["code"] in {"TESTA", "TESTB"}]
+    assert len(team_ids) == 2
 
     # 2. Creazione utente
     new_user_payload = {
@@ -41,7 +46,7 @@ def test_admin_users_crud_and_teams():
         "password": "Password123!",
         "email": "new_scout@test.local",
         "role": "SCOUT",
-        "team_ids": [1, 2]
+        "team_ids": team_ids
     }
     res_create = client.post("/api/admin/users", json=new_user_payload, headers=headers)
     assert res_create.status_code in (200, 201)
@@ -57,7 +62,7 @@ def test_admin_users_crud_and_teams():
     res_put = client.put(f"/api/admin/users/{user_id}", json={
         "email": "updated_scout@test.local",
         "role": "SCOUT",
-        "team_ids": [1]
+        "team_ids": team_ids[:1]
     }, headers=headers)
     assert res_put.status_code == 200
     assert res_put.json()["email"] == "updated_scout@test.local"

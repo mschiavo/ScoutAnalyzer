@@ -1,7 +1,8 @@
 import pytest
 import sqlite3
+import os
 from fastapi.testclient import TestClient
-from database.setup_db import create_database
+from src.ingestion_manager import IngestionManager
 from src.api.auth import hash_password
 from web_app import app
 
@@ -27,17 +28,23 @@ def test_login_tracking_and_multitenant_matches(tmp_path):
     assert res_me.status_code == 200
     assert res_me.json()["username"] == "admin"
 
-    # 4. Creazione manuale a DB di un utente SCOUT associato solo a team 1
-    conn = sqlite3.connect("scoutanalyzer.db")
+    # 4. Crea fixture e utente scout solo nel database temporaneo di questo test.
+    IngestionManager().ingest_dvw({
+        "match_info": {"match_code": "MULTITENANT_TEST"},
+        "teams": {"home_code": "ADU23", "home_name": "ADU23", "away_code": "RIV26", "away_name": "Rival"},
+        "sets": [], "players_home": [], "players_visiting": [], "events": [],
+    })
+    conn = sqlite3.connect(os.environ["SCOUT_DB_PATH"])
     c = conn.cursor()
+    c.execute("SELECT id FROM teams WHERE code='ADU23'")
+    team_id = c.fetchone()[0]
     scout_pwd = hash_password("scoutpass123")
     c.execute("INSERT OR IGNORE INTO users (username, password_hash, email, role, is_active) VALUES (?, ?, ?, 'SCOUT', 1)",
               ("scout_test", scout_pwd, "scout_test@test.local"))
     c.execute("SELECT id FROM users WHERE username = 'scout_test'")
     scout_id = c.fetchone()[0]
 
-    # Assegna team_id 1
-    c.execute("INSERT OR IGNORE INTO user_teams (user_id, team_id) VALUES (?, 1)", (scout_id,))
+    c.execute("INSERT OR IGNORE INTO user_teams (user_id, team_id) VALUES (?, ?)", (scout_id, team_id))
     conn.commit()
     conn.close()
 
@@ -53,7 +60,7 @@ def test_login_tracking_and_multitenant_matches(tmp_path):
     scout_matches = res_scout_matches.json()
     for m in scout_matches:
         # Match deve includere team 1
-        assert m.get("home_team_id") == 1 or m.get("away_team_id") == 1 or m.get("home_code") == "ADU23" or m.get("away_code") == "ADU23"
+        assert m.get("home_code") == "ADU23" or m.get("away_code") == "ADU23"
 
     # 7. Scout non può effettuare upload (403 Forbidden)
     res_upload = client.post("/api/audit/file", json={"file_path": "dummy.dvw"}, headers=scout_headers)

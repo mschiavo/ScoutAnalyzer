@@ -56,7 +56,7 @@ def test_reimport_replaces_removed_sets_and_preserves_current_syntax_logs(tmp_pa
 
     parsed["sets"].pop()
     parsed["events"][0]["error_note"] = "Corrente"
-    assert ingester.ingest_dvw(parsed)["match_id"] == match_id
+    assert ingester.ingest_dvw(parsed, replace_match_id=match_id)["match_id"] == match_id
     engine = MatchStateEngine(match_id)
     engine.db_path = db_file
     engine.process_match()

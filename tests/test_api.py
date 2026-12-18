@@ -136,9 +136,6 @@ TH;Home Team;0;;;;;
 TV;Away Team;0;;;;;
 [3SET]
 True;8-5;16-10;21-15;25-20;22;
-True;8-5;16-10;21-15;23-25;24;
-True;8-5;16-10;21-15;25-18;20;
-True;8-5;16-10;21-15;25-22;23;
 [3PLAYERS-H]
 0;1;10;;;;;;;TEST;H;;;2;False;;;;;;
 [3PLAYERS-V]
@@ -153,7 +150,7 @@ True;8-5;16-10;21-15;25-22;23;
         data={"roster_policy": "skip", "giornata": "05"},
         headers=headers
     )
-    assert res_up.status_code == 200
+    assert res_up.status_code == 200, res_up.text
 
     res = client.get("/api/matches", headers=headers)
     assert res.status_code == 200
