@@ -142,3 +142,19 @@ def test_dashboard_anomaly_filter_robustness():
     assert "filterErrorsOnly.checked" in js
 
 
+def test_escape_html_and_no_inline_delete_match_onclick():
+    with open("static/app.js", "r", encoding="utf-8") as f:
+        js = f.read()
+
+    func_start = js.find("function escapeHtml(")
+    assert func_start != -1
+    func_body = js[func_start:func_start + 300]
+
+    assert "str === null || str === undefined" in func_body
+    assert "&quot;" in func_body
+    assert "&#39;" in func_body
+    assert 'onclick="deleteMatch(' not in js
+    assert "data-delete-match-id" in js
+
+
+

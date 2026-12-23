@@ -464,6 +464,14 @@ function setupEventListeners() {
     }
   });
 
+  if (adminMatchesTbody) {
+    adminMatchesTbody.addEventListener("click", handleDeleteMatchDelegation);
+  }
+  const adminMatchesFullTbody = document.getElementById("admin-matches-full-tbody");
+  if (adminMatchesFullTbody) {
+    adminMatchesFullTbody.addEventListener("click", handleDeleteMatchDelegation);
+  }
+
 }
 
 // --- MATCH DATA API & RENDER ---
@@ -792,7 +800,7 @@ function renderEventsTable() {
       else if (ev.evaluation === "/") evalClass = "eval-slash";
       else if (ev.evaluation === "+") evalClass = "eval-plus";
       else if (ev.evaluation === "!") evalClass = "eval-excl";
-      evalBadge = `<span class="eval-badge ${evalClass}">${ev.evaluation}</span>`;
+      evalBadge = `<span class="eval-badge ${evalClass}">${escapeHtml(ev.evaluation)}</span>`;
     }
 
     const teamClass = ev.team_code === "*" ? "home" : "away";
@@ -800,10 +808,10 @@ function renderEventsTable() {
 
     let zoneInfo = "-";
     if (ev.start_zone || ev.end_zone) {
-      zoneInfo = `Z${ev.start_zone || "?"} ➔ Z${ev.end_zone || "?"}${ev.end_subzone || ""}`;
+      zoneInfo = `Z${escapeHtml(ev.start_zone || "?")} ➔ Z${escapeHtml(ev.end_zone || "?")}${escapeHtml(ev.end_subzone || "")}`;
     }
 
-    const rotInfo = `P${ev.home_setter_pos || "?"} vs P${ev.away_setter_pos || "?"}`;
+    const rotInfo = `P${escapeHtml(ev.home_setter_pos || "?")} vs P${escapeHtml(ev.away_setter_pos || "?")}`;
 
     let codeDisplay = `<code>${escapeHtml(ev.extended_code)}</code>`;
     const rawCode = ev.extended_code || "";
@@ -815,7 +823,7 @@ function renderEventsTable() {
     } else if (playerChangeMatch) {
       codeDisplay = `<span class="badge-subst">🔄 #${Number(playerChangeMatch[1])} ➔ #${Number(playerChangeMatch[2])}</span>`;
     } else if (rawCode.length >= 3 && (rawCode.startsWith("*P") || rawCode.startsWith("aP")) && !rawCode.includes(">")) {
-      codeDisplay = `<span class="badge-setter-code">🎯 Palleggio: #${rawCode.substring(2)}</span>`;
+      codeDisplay = `<span class="badge-setter-code">🎯 Palleggio: #${escapeHtml(rawCode.substring(2))}</span>`;
     } else if (rotationMatch) {
       codeDisplay = `<span class="badge-rot-code">⚡ P${Number(rotationMatch[1])}</span>`;
     }
@@ -826,11 +834,11 @@ function renderEventsTable() {
     }
 
     tr.innerHTML = `
-      <td>${ev.event_index}</td>
-      <td>${ev.set_number}</td>
+      <td>${escapeHtml(ev.event_index)}</td>
+      <td>${escapeHtml(ev.set_number)}</td>
       <td><span class="team-chip ${teamClass}">${teamLabel}</span></td>
-      <td><strong>${ev.shirt_number !== null ? ev.shirt_number : "-"}</strong></td>
-      <td>${ev.skill || "-"}</td>
+      <td><strong>${ev.shirt_number !== null && ev.shirt_number !== undefined ? escapeHtml(ev.shirt_number) : "-"}</strong></td>
+      <td>${escapeHtml(ev.skill || "-")}</td>
       <td>${evalBadge}</td>
       <td>${codeDisplay}</td>
       <td><small>${formatVideoTime(ev.video_frame)}</small></td>
@@ -1896,7 +1904,7 @@ async function handleSaveUser(e) {
     await loadAdminUsers();
 
   } catch (err) {
-    userFormStatus.innerHTML = `<span style="color:#ef4444;">❌ ${err.message}</span>`;
+    userFormStatus.innerHTML = `<span style="color:#ef4444;">❌ ${escapeHtml(err.message)}</span>`;
   }
 }
 
@@ -1955,10 +1963,10 @@ async function loadAdminRules() {
       const tr = document.createElement("tr");
       tr.innerHTML = `
         <td>${escapeHtml(r.description || "-")}</td>
-        <td><code>${r.terminal_skill}</code></td>
-        <td><code>${r.terminal_eval}</code></td>
-        <td><code>${(r.followup_skills || []).join(", ")}</code></td>
-        <td><code>${(r.followup_evals || []).join(", ")}</code></td>
+        <td><code>${escapeHtml(r.terminal_skill)}</code></td>
+        <td><code>${escapeHtml(r.terminal_eval)}</code></td>
+        <td><code>${escapeHtml((r.followup_skills || []).join(", "))}</code></td>
+        <td><code>${escapeHtml((r.followup_evals || []).join(", "))}</code></td>
         <td>${r.must_be_opponent === null ? "Qualsiasi squadra" : r.must_be_opponent ? "Avversaria" : "Stessa Squadra"}</td>
         <td>
           <button class="btn btn-danger" style="padding:2px 8px; font-size:0.75rem;" onclick="deleteRule(${idx})">🗑️</button>
@@ -2329,18 +2337,18 @@ async function loadCalendarFixtures() {
     const renderSlot = (fixture, side, label, matchId, scoutReference, teamId) => {
       const loaded = Boolean(matchId);
       const disabled = !isAdmin && (!teamId || !allowed.has(Number(teamId)));
-      const inputId = `calendar-file-${fixture.id}-${side}`;
+      const inputId = `calendar-file-${escapeHtml(fixture.id)}-${side}`;
       return `<div class="calendar-scout-slot ${loaded ? "is-loaded" : "is-empty"}">
-        <div class="calendar-slot-heading"><strong>${label}</strong>${loaded ? '<span class="calendar-slot-loaded">✓ Caricato</span>' : '<span class="calendar-slot-empty">Da caricare</span>'}</div>
+        <div class="calendar-slot-heading"><strong>${escapeHtml(label)}</strong>${loaded ? '<span class="calendar-slot-loaded">✓ Caricato</span>' : '<span class="calendar-slot-empty">Da caricare</span>'}</div>
         ${loaded ? `<div class="calendar-slot-filename">${escapeHtml(scoutReference || "—")}</div>` : '<div class="calendar-slot-filename">Nessun file associato</div>'}
         <label class="btn ${loaded ? "btn-secondary" : "btn-primary"} btn-sm calendar-upload-label ${disabled ? "is-disabled" : ""}" for="${inputId}">${loaded ? "↻ Ricarica file" : "＋ Carica file"}</label>
-        <input id="${inputId}" class="calendar-slot-file-input" type="file" accept=".dvw" data-fixture-id="${fixture.id}" data-side="${side}" data-existing-match="${matchId || ""}" ${disabled ? "disabled" : ""}>
+        <input id="${inputId}" class="calendar-slot-file-input" type="file" accept=".dvw" data-fixture-id="${escapeHtml(fixture.id)}" data-side="${side}" data-existing-match="${escapeHtml(matchId || "")}" ${disabled ? "disabled" : ""}>
         ${disabled ? '<small class="calendar-slot-permission">Team non assegnato al tuo profilo</small>' : ""}
       </div>`;
     };
     grid.innerHTML = fixtures.map(fixture => `<article class="calendar-fixture-card">
       <header class="calendar-fixture-title">
-        <div><span class="calendar-round-badge">G${String(fixture.round_number).padStart(2, "0")}</span>
+        <div><span class="calendar-round-badge">G${escapeHtml(String(fixture.round_number).padStart(2, "0"))}</span>
           <strong>${escapeHtml(fixture.home_name)} <span>–</span> ${escapeHtml(fixture.away_name)}</strong></div>
         <small>${escapeHtml(fixture.scheduled_date || "Data da definire")}</small>
       </header>
@@ -2754,7 +2762,7 @@ function renderAdminMatchesFullRows() {
       <td style="text-align: center;"><b style="color: ${logsColor};">${match.logs_count || 0}</b></td>
       <td style="text-align: center; white-space: nowrap;">
         <button class="btn btn-primary btn-sm" onclick="openMatchInDashboard(${match.id})">👁️ Apri</button>
-        ${state.currentUser?.role === 'ADMIN' ? `<button class="btn btn-secondary btn-sm" onclick="reloadMatchFile(${match.id})">📤 Ricarica file</button><button class="btn btn-secondary btn-sm" id="btn-reval-${match.id}" onclick="revalidateMatchFromAdmin(${match.id})">🔄 Valida Gara</button><button class="btn btn-danger btn-sm" onclick="deleteMatch(${match.id}, '${escapeHtml(match.match_code)}')">🗑️ Elimina</button>` : ''}
+        ${state.currentUser?.role === 'ADMIN' ? `<button class="btn btn-secondary btn-sm" onclick="reloadMatchFile(${match.id})">📤 Ricarica file</button><button class="btn btn-secondary btn-sm" id="btn-reval-${match.id}" onclick="revalidateMatchFromAdmin(${match.id})">🔄 Valida Gara</button><button class="btn btn-danger btn-sm" data-delete-match-id="${escapeHtml(match.id)}" data-delete-match-code="${escapeHtml(match.match_code || "")}">🗑️ Elimina</button>` : ''}
       </td>
     `;
     tbody.appendChild(tr);
@@ -3037,23 +3045,31 @@ async function renderAdminMatchesTable() {
     matches.forEach(m => {
       const tr = document.createElement("tr");
       tr.innerHTML = `
-        <td><strong>#${m.id}</strong></td>
+        <td><strong>#${escapeHtml(m.id)}</strong></td>
         <td><code>${escapeHtml(m.match_code)}</code></td>
-        <td>${m.scheduled_date || "N.D."}</td>
+        <td>${escapeHtml(m.scheduled_date || "N.D.")}</td>
         <td>${escapeHtml(m.home_name || m.home_code || "-")}</td>
         <td>${escapeHtml(m.away_name || m.away_code || "-")}</td>
-        <td>${m.sets_count || 0}</td>
-        <td>${m.events_count || 0}</td>
+        <td>${escapeHtml(m.sets_count || 0)}</td>
+        <td>${escapeHtml(m.events_count || 0)}</td>
         <td>
           <button class="btn btn-secondary btn-sm" onclick="reloadMatchFile(${m.id})">📤 Ricarica file</button>
-          <button class="btn btn-danger btn-sm" onclick="deleteMatch(${m.id}, '${escapeHtml(m.match_code)}')">🗑️ Elimina</button>
+          <button class="btn btn-danger btn-sm" data-delete-match-id="${escapeHtml(m.id)}" data-delete-match-code="${escapeHtml(m.match_code || "")}">🗑️ Elimina</button>
         </td>
       `;
       adminMatchesTbody.appendChild(tr);
     });
   } catch (err) {
-    adminMatchesTbody.innerHTML = `<tr><td colspan="8" class="empty-state" style="color:#ef4444;">${err.message}</td></tr>`;
+    adminMatchesTbody.innerHTML = `<tr><td colspan="8" class="empty-state" style="color:#ef4444;">${escapeHtml(err.message)}</td></tr>`;
   }
+}
+
+function handleDeleteMatchDelegation(event) {
+  const btn = event.target.closest("[data-delete-match-id]");
+  if (!btn) return;
+  const matchId = Number(btn.dataset.deleteMatchId);
+  if (!Number.isFinite(matchId)) return;
+  deleteMatch(matchId, btn.dataset.deleteMatchCode || "");
 }
 
 async function deleteMatch(matchId, matchCode) {
@@ -3124,6 +3140,11 @@ function formatVideoTime(secondsValue) {
 }
 
 function escapeHtml(str) {
-  if (!str) return "";
-  return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  if (str === null || str === undefined) return "";
+  return String(str)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
 }
