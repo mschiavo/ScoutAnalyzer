@@ -12,10 +12,20 @@ def test_full_auth_multitenant_lifecycle():
     admin_token = res_login.json()["access_token"]
     admin_headers = {"Authorization": f"Bearer {admin_token}"}
 
-    # 2. Creazione utente SCOUT con assegnazione a singola squadra (team_id 1)
+    # 2. Creazione utente SCOUT con assegnazione a singola squadra
     res_teams = client.get("/api/admin/teams", headers=admin_headers)
     assert res_teams.status_code == 200
     teams = res_teams.json()
+    if not teams:
+        res_create_team = client.post(
+            "/api/admin/teams",
+            json={"code": "E2ETEAM", "name": "E2E Test Team"},
+            headers=admin_headers,
+        )
+        assert res_create_team.status_code == 200
+        res_teams = client.get("/api/admin/teams", headers=admin_headers)
+        assert res_teams.status_code == 200
+        teams = res_teams.json()
     assert len(teams) > 0
     assigned_team_id = teams[0]["id"]
     assigned_team_code = teams[0]["code"]

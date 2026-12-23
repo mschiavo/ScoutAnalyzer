@@ -33,15 +33,10 @@ def test_cors_headers():
     assert response.status_code == 200
     assert response.headers.get("access-control-allow-origin") in ("*", "http://localhost:5173")
 
-def test_match_detail_and_events_api(tmp_path):
+def test_match_detail_and_events_api():
     headers = get_admin_headers()
 
-    # Inseriamo un match di prova nel db
-    test_db = str(tmp_path / "test_api.db")
-    create_database(test_db)
-    
     ingester = IngestionManager()
-    ingester.db_path = test_db
     mock_data = {
         "match_info": {"match_code": "API_MATCH", "date": "2026-10-15"},
         "teams": {"home_code": "H_API", "home_name": "Home Api", "away_code": "A_API", "away_name": "Away Api"},
@@ -61,7 +56,7 @@ def test_match_detail_and_events_api(tmp_path):
 
     # Verifica chiamata match detail
     res_m = client.get(f"/api/matches/{match_id}", headers=headers)
-    assert res_m.status_code in (200, 404)
+    assert res_m.status_code == 200
 
 def test_audit_upload_endpoint():
     headers = get_admin_headers()

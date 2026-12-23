@@ -3,6 +3,7 @@ import sqlite3
 from fastapi.testclient import TestClient
 from database.setup_db import create_database
 from src.api.auth import hash_password
+from src.db import get_sqlite_path
 from web_app import app
 
 client = TestClient(app)
@@ -28,7 +29,7 @@ def test_login_tracking_and_multitenant_matches(tmp_path):
     assert res_me.json()["username"] == "admin"
 
     # 4. Creazione manuale a DB di un utente SCOUT associato solo a team 1
-    conn = sqlite3.connect("scoutanalyzer.db")
+    conn = sqlite3.connect(get_sqlite_path())
     c = conn.cursor()
     scout_pwd = hash_password("scoutpass123")
     c.execute("INSERT OR IGNORE INTO users (username, password_hash, email, role, is_active) VALUES (?, ?, ?, 'SCOUT', 1)",

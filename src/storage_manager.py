@@ -58,14 +58,14 @@ class StorageManager:
     """
     def __init__(
         self,
-        base_dir: str = DEFAULT_STORAGE_DIR,
+        base_dir: Optional[str] = None,
         backend: Optional[str] = None,
         endpoint_url: Optional[str] = None,
         access_key: Optional[str] = None,
         secret_key: Optional[str] = None,
         bucket_name: Optional[str] = None
     ):
-        self.base_dir = os.environ.get("STORAGE_DIR", base_dir)
+        self.base_dir = base_dir or os.environ.get("STORAGE_DIR", DEFAULT_STORAGE_DIR)
         self.backend = backend or os.environ.get("STORAGE_BACKEND", "local")
         os.makedirs(self.base_dir, exist_ok=True)
 
