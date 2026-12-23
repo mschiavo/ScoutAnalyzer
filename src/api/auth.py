@@ -9,9 +9,25 @@ from fastapi.security import OAuth2PasswordBearer
 from pydantic import BaseModel
 from src.db import get_db_connection
 
-JWT_SECRET = os.environ.get("JWT_SECRET", "scoutanalyzer3000-jwt-secret-volleyball-key-2026")
-if os.environ.get("SCOUT_NAS_MODE") == "1" and len(os.environ.get("JWT_SECRET", "")) < 32:
-    raise RuntimeError("Imposta JWT_SECRET con almeno 32 caratteri per il deploy NAS.")
+_DEV_FALLBACK_JWT_SECRET = "scoutanalyzer3000-jwt-secret-volleyball-key-2026"
+
+
+def validate_jwt_configuration() -> str:
+    """Resolve and validate the JWT signing secret for the active runtime environment."""
+    secret = (os.environ.get("JWT_SECRET") or os.environ.get("JWT_SECRET_KEY") or "").strip()
+    is_strict_env = (
+        os.environ.get("SCOUT_NAS_MODE") == "1"
+        or os.environ.get("RENDER", "").lower() == "true"
+        or os.environ.get("SCOUT_ENV", "").lower() == "production"
+    )
+    if is_strict_env and len(secret) < 32:
+        raise RuntimeError(
+            "Imposta JWT_SECRET (o JWT_SECRET_KEY) con almeno 32 caratteri per gli ambienti production/Render/NAS."
+        )
+    return secret or _DEV_FALLBACK_JWT_SECRET
+
+
+JWT_SECRET = validate_jwt_configuration()
 JWT_ALGORITHM = "HS256"
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/login", auto_error=False)

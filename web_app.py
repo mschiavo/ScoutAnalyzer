@@ -55,11 +55,20 @@ app = FastAPI(
     lifespan=lifespan
 )
 
+_raw_cors_origins = (
+    os.environ.get("CORS_ORIGINS") or "http://localhost:8000,http://127.0.0.1:8000"
+).strip()
+if _raw_cors_origins == "*":
+    _cors_origins = ["*"]
+else:
+    _cors_origins = [origin.strip() for origin in _raw_cors_origins.split(",") if origin.strip()]
+_cors_allow_credentials = "*" not in _cors_origins
+
 # Abilitazione CORS per consentire l'accesso sia alla SPA interna che a frontend esterni (es. app Vite su porta 5173)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
+    allow_origins=_cors_origins,
+    allow_credentials=_cors_allow_credentials,
     allow_methods=["*"],
     allow_headers=["*"],
 )

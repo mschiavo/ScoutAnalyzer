@@ -5,7 +5,8 @@ from src.api.auth import (
     hash_password,
     verify_password,
     create_access_token,
-    verify_access_token
+    verify_access_token,
+    validate_jwt_configuration,
 )
 
 def test_password_hashing():
@@ -44,3 +45,47 @@ def test_require_admin():
     with pytest.raises(HTTPException) as exc_info:
         require_admin(scout_user)
     assert exc_info.value.status_code == 403
+
+
+def test_jwt_secret_enforced_in_production(monkeypatch):
+    monkeypatch.setenv("SCOUT_ENV", "production")
+    monkeypatch.delenv("JWT_SECRET", raising=False)
+    monkeypatch.delenv("JWT_SECRET_KEY", raising=False)
+    with pytest.raises(RuntimeError):
+        validate_jwt_configuration()
+
+
+def test_jwt_secret_enforced_on_render_and_nas(monkeypatch):
+    monkeypatch.delenv("SCOUT_ENV", raising=False)
+    monkeypatch.delenv("JWT_SECRET", raising=False)
+    monkeypatch.delenv("JWT_SECRET_KEY", raising=False)
+
+    monkeypatch.setenv("RENDER", "true")
+    monkeypatch.setenv("JWT_SECRET", "too-short")
+    with pytest.raises(RuntimeError):
+        validate_jwt_configuration()
+
+    monkeypatch.delenv("RENDER", raising=False)
+    monkeypatch.setenv("SCOUT_NAS_MODE", "1")
+    with pytest.raises(RuntimeError):
+        validate_jwt_configuration()
+
+
+def test_jwt_secret_accepts_valid_and_fallback_keys(monkeypatch):
+    monkeypatch.setenv("SCOUT_ENV", "production")
+    monkeypatch.delenv("JWT_SECRET", raising=False)
+    monkeypatch.setenv("JWT_SECRET_KEY", "a" * 32)
+    assert validate_jwt_configuration() == "a" * 32
+
+    monkeypatch.setenv("JWT_SECRET", "b" * 40)
+    assert validate_jwt_configuration() == "b" * 40
+
+
+def test_jwt_secret_dev_fallback(monkeypatch):
+    monkeypatch.delenv("SCOUT_ENV", raising=False)
+    monkeypatch.delenv("RENDER", raising=False)
+    monkeypatch.delenv("SCOUT_NAS_MODE", raising=False)
+    monkeypatch.delenv("JWT_SECRET", raising=False)
+    monkeypatch.delenv("JWT_SECRET_KEY", raising=False)
+    secret = validate_jwt_configuration()
+    assert len(secret) >= 32
