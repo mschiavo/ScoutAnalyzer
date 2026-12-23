@@ -21,11 +21,30 @@ DEFAULT_STORAGE_DIR = "storage/dvw"
 
 def sanitize_filename(filename: str) -> str:
     """Rimuove caratteri non consentiti nei filesystem e nei percorsi storage."""
+    if not filename or "\x00" in filename or ".." in filename:
+        raise ValueError(f"Nome file non valido: {filename!r}")
     clean = re.sub(r'[\\/*?:"<>|]', "", filename)
     clean = clean.replace(" ", "_")
+    if not clean or clean in (".", ".."):
+        raise ValueError(f"Nome file non valido: {filename!r}")
     if not clean.lower().endswith(".dvw"):
         clean += ".dvw"
     return clean
+
+
+def sanitize_path_segment(value: Optional[str], default: str = "") -> str:
+    """Valida un singolo segmento di percorso storage, bloccando caratteri di traversal."""
+    if value is None:
+        raw = default
+    else:
+        raw = str(value).strip()
+        if not raw:
+            raw = default
+    if not raw:
+        raise ValueError("Segmento di percorso storage vuoto o non valido")
+    if "\x00" in raw or "/" in raw or "\\" in raw or ".." in raw or raw == ".":
+        raise ValueError(f"Segmento di percorso non valido: {raw!r}")
+    return raw
 
 
 def build_storage_key(
@@ -39,14 +58,21 @@ def build_storage_key(
     <campionato>/<categoria>/<girone>/<giornata>/<filename>
     Es: 2026-2027/B1F/B/03/&01_COR-VOL_Vicenza_b1fb_26_s.dvw
     """
-    clean_camp = str(campionato or "2026-2027").strip()
-    clean_cat = str(categoria or "B1F").strip().upper()
-    clean_gir = str(girone or "B").strip().upper()
+    clean_camp = sanitize_path_segment(campionato, "2026-2027")
+    clean_cat = sanitize_path_segment(categoria, "B1F").upper()
+    clean_gir = sanitize_path_segment(girone, "B").upper()
 
-    try:
-        clean_gio = f"{int(giornata):02d}"
-    except (ValueError, TypeError):
-        clean_gio = str(giornata or "01").strip().zfill(2)
+    if isinstance(giornata, int) and not isinstance(giornata, bool):
+        clean_gio = f"{giornata:02d}"
+    else:
+        raw_gio = sanitize_path_segment(
+            str(giornata) if giornata is not None else None,
+            "01"
+        )
+        try:
+            clean_gio = f"{int(raw_gio):02d}"
+        except (ValueError, TypeError):
+            clean_gio = raw_gio.zfill(2)
 
     clean_file = sanitize_filename(filename)
     return f"{clean_camp}/{clean_cat}/{clean_gir}/{clean_gio}/{clean_file}"
@@ -97,6 +123,34 @@ class StorageManager:
     def _compute_hash(self, data: bytes) -> str:
         return hashlib.sha256(data).hexdigest()
 
+    def _resolve_local_path(self, rel_path: str, base_dir: Optional[str] = None) -> str:
+        """Risolve un percorso relativo verificando che resti confinato dentro base_dir."""
+        if not rel_path or not isinstance(rel_path, str) or "\x00" in rel_path:
+            raise ValueError(f"Percorso storage non valido: {rel_path!r}")
+
+        normalized = rel_path.replace("\\", "/").strip()
+        if (
+            os.path.isabs(normalized)
+            or normalized.startswith("/")
+            or (len(normalized) >= 2 and normalized[1] == ":")
+        ):
+            raise ValueError(f"Percorso storage assoluto non consentito: {rel_path!r}")
+
+        raw_parts = normalized.split("/")
+        if any(part in (".", "..") for part in raw_parts):
+            raise ValueError(f"Path traversal rilevato: {rel_path!r}")
+
+        parts = [part for part in raw_parts if part]
+        if not parts:
+            raise ValueError(f"Percorso storage vuoto: {rel_path!r}")
+
+        target_base = os.path.realpath(base_dir or self.base_dir)
+        candidate = os.path.realpath(os.path.join(target_base, *parts))
+        if os.path.commonpath([target_base, candidate]) != target_base or candidate == target_base:
+            raise ValueError(f"Path traversal rilevato fuori da base_dir: {rel_path!r}")
+
+        return candidate
+
     def save_dvw(
         self,
         file_bytes: bytes,
@@ -122,7 +176,7 @@ class StorageManager:
             )
         elif season is not None:
             clean_name = self._sanitize_filename(filename)
-            season_folder = str(season).replace("\\", "/")
+            season_folder = sanitize_path_segment(season, "2026-2027")
             rel_path = f"{season_folder}/{clean_name}"
         else:
             rel_path = build_storage_key(
@@ -134,7 +188,7 @@ class StorageManager:
             )
 
         # Salva sempre una copia nella cache gestita locale
-        full_path = os.path.join(self.base_dir, rel_path)
+        full_path = self._resolve_local_path(rel_path)
         os.makedirs(os.path.dirname(full_path), exist_ok=True)
         with open(full_path, "wb") as f:
             f.write(file_bytes)
@@ -147,7 +201,7 @@ class StorageManager:
 
     def get_dvw_bytes(self, relative_path: str) -> bytes:
         """Legge e restituisce i byte del file DVW memorizzato."""
-        full_path = os.path.join(self.base_dir, relative_path)
+        full_path = self._resolve_local_path(relative_path)
         if os.path.exists(full_path):
             with open(full_path, "rb") as f:
                 return f.read()
@@ -163,8 +217,16 @@ class StorageManager:
         raise FileNotFoundError(f"File DVW non trovato nello storage: {relative_path}")
 
     def _aligned_key(self, source_path: str) -> str:
+        if not source_path or "\x00" in str(source_path):
+            raise ValueError("Percorso sorgente DVW non valido")
         normalized = os.path.normpath(str(source_path).replace("\\", "/")).replace("\\", "/")
-        if normalized.startswith("../") or normalized == ".." or os.path.isabs(normalized):
+        if (
+            normalized.startswith("../")
+            or normalized == ".."
+            or "/../" in normalized
+            or os.path.isabs(normalized)
+            or normalized.startswith("/")
+        ):
             raise ValueError("Percorso sorgente DVW non valido")
         directory, filename = os.path.split(normalized)
         stem, extension = os.path.splitext(filename)
@@ -175,7 +237,7 @@ class StorageManager:
         """Salva una copia allineata in uno storage parallelo agli import."""
         key = self._aligned_key(source_path)
         local_base = os.environ.get("ALIGNMENT_STORAGE_DIR", f"{self.base_dir}_aligned")
-        full_path = os.path.join(local_base, *key.split("/"))
+        full_path = self._resolve_local_path(key, base_dir=local_base)
         os.makedirs(os.path.dirname(full_path), exist_ok=True)
         with open(full_path, "wb") as stream:
             stream.write(file_bytes)
@@ -187,7 +249,7 @@ class StorageManager:
         """Recupera la copia allineata associata al file sorgente."""
         key = self._aligned_key(source_path)
         local_base = os.environ.get("ALIGNMENT_STORAGE_DIR", f"{self.base_dir}_aligned")
-        full_path = os.path.join(local_base, *key.split("/"))
+        full_path = self._resolve_local_path(key, base_dir=local_base)
         if os.path.exists(full_path):
             with open(full_path, "rb") as stream:
                 return stream.read()
@@ -201,7 +263,7 @@ class StorageManager:
 
     def get_dvw_local_path(self, relative_path: str) -> str:
         """Restituisce il path locale sul filesystem del file DVW."""
-        full_path = os.path.join(self.base_dir, relative_path)
+        full_path = self._resolve_local_path(relative_path)
         if os.path.exists(full_path):
             return full_path
         if self.backend == "s3" and self.s3_client:
@@ -214,7 +276,7 @@ class StorageManager:
 
     def delete_dvw(self, relative_path: str) -> bool:
         """Elimina il file dallo storage (locale e S3)."""
-        full_path = os.path.join(self.base_dir, relative_path)
+        full_path = self._resolve_local_path(relative_path)
         removed_local = False
         if os.path.exists(full_path):
             try:
@@ -237,14 +299,14 @@ class StorageManager:
         Restituisce il path relativo della chiave.
         """
         from datetime import datetime
-        clean_code = str(roster_code).strip()
+        clean_code = sanitize_path_segment(roster_code, "")
         if is_backup:
-            ts = timestamp or datetime.now().strftime("%Y%m%d_%H%M%S")
+            ts = sanitize_path_segment(timestamp, datetime.now().strftime("%Y%m%d_%H%M%S"))
             rel_path = f"rosters/backups/{clean_code}_{ts}.sq"
         else:
             rel_path = f"rosters/current/{clean_code}.sq"
 
-        full_path = os.path.join(self.base_dir, rel_path)
+        full_path = self._resolve_local_path(rel_path)
         os.makedirs(os.path.dirname(full_path), exist_ok=True)
         with open(full_path, "wb") as f:
             f.write(content)
@@ -256,8 +318,9 @@ class StorageManager:
 
     def get_roster_bytes(self, roster_code: str) -> Optional[bytes]:
         """Recupera i byte del roster corrente (prima da cache locale, poi da S3)."""
-        rel_path = f"rosters/current/{str(roster_code).strip()}.sq"
-        full_path = os.path.join(self.base_dir, rel_path)
+        clean_code = sanitize_path_segment(roster_code, "")
+        rel_path = f"rosters/current/{clean_code}.sq"
+        full_path = self._resolve_local_path(rel_path)
         if os.path.exists(full_path):
             with open(full_path, "rb") as f:
                 return f.read()

@@ -188,3 +188,45 @@ def test_database_backup_and_restore_storage(tmp_path):
         assert target_restore.read_bytes() == b"REMOTE_DB_CONTENT"
 
 
+def test_build_storage_key_rejects_traversal():
+    with pytest.raises(ValueError):
+        build_storage_key(campionato="../etc", categoria="B1F", girone="B", giornata="01", filename="a.dvw")
+    with pytest.raises(ValueError):
+        build_storage_key(campionato="2026-2027", categoria="B1F\\..", girone="B", giornata="01", filename="a.dvw")
+    with pytest.raises(ValueError):
+        build_storage_key(campionato="2026-2027", categoria="B1F", girone="B/../../x", giornata="01", filename="a.dvw")
+    with pytest.raises(ValueError):
+        build_storage_key(campionato="2026-2027", categoria="B1F", girone="B", giornata="../01", filename="a.dvw")
+    with pytest.raises(ValueError):
+        build_storage_key(campionato="2026-2027", categoria="B1F", girone="B", giornata="01", filename="a\x00.dvw")
+
+
+def test_save_dvw_season_rejects_traversal(tmp_path):
+    sm = StorageManager(base_dir=str(tmp_path), backend="local")
+    with pytest.raises(ValueError):
+        sm.save_dvw(b"data", "match.dvw", season="../escape")
+
+
+def test_save_and_get_roster_rejects_traversal(tmp_path):
+    sm = StorageManager(base_dir=str(tmp_path), backend="local")
+    with pytest.raises(ValueError):
+        sm.save_roster(roster_code="../escape", content=b"data")
+    with pytest.raises(ValueError):
+        sm.get_roster_bytes("../escape")
+
+
+def test_local_path_methods_reject_traversal(tmp_path):
+    sm = StorageManager(base_dir=str(tmp_path), backend="local")
+    for bad_path in ("../escape.dvw", "/etc/passwd", "sub/../../escape.dvw", "a\x00b.dvw"):
+        with pytest.raises(ValueError):
+            sm.get_dvw_bytes(bad_path)
+        with pytest.raises(ValueError):
+            sm.get_dvw_local_path(bad_path)
+        with pytest.raises(ValueError):
+            sm.delete_dvw(bad_path)
+        with pytest.raises(ValueError):
+            sm.save_aligned_dvw(bad_path, b"data")
+        with pytest.raises(ValueError):
+            sm.get_aligned_dvw_bytes(bad_path)
+
+
