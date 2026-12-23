@@ -771,7 +771,8 @@ def clear_all_matches():
     c.execute("DELETE FROM validation_logs;")
     c.execute("DELETE FROM match_sets;")
     c.execute("DELETE FROM matches;")
-    c.execute("DELETE FROM sqlite_sequence WHERE name IN ('matches', 'match_sets', 'events', 'rotations', 'actions', 'validation_logs');")
+    if isinstance(conn, sqlite3.Connection):
+        c.execute("DELETE FROM sqlite_sequence WHERE name IN ('matches', 'match_sets', 'events', 'rotations', 'actions', 'validation_logs');")
     conn.commit()
     conn.close()
 

@@ -163,5 +163,98 @@ def test_scout_db_path_environment_resolution(monkeypatch, tmp_path):
     assert engine.db_path == custom_path
 
 
+def test_postgres_insert_uses_savepoint_on_missing_id():
+    executed = []
+
+    class MockRawCursor:
+        description = None
+        rowcount = 1
+
+        def execute(self, sql, params=()):
+            executed.append((sql, params))
+            if "RETURNING id" in sql:
+                raise RuntimeError('column "id" does not exist')
+
+        def fetchone(self):
+            return None
+
+    wrapper = PostgresCursorWrapper(MockRawCursor())
+    wrapper.execute("INSERT INTO user_teams (user_id, team_id) VALUES (?, ?)", (1, 2))
+
+    assert executed == [
+        ("SAVEPOINT sp_insert", ()),
+        ("INSERT INTO user_teams (user_id, team_id) VALUES (%s, %s) RETURNING id", (1, 2)),
+        ("ROLLBACK TO SAVEPOINT sp_insert", ()),
+        ("RELEASE SAVEPOINT sp_insert", ()),
+        ("INSERT INTO user_teams (user_id, team_id) VALUES (%s, %s)", (1, 2)),
+    ]
+    assert wrapper.lastrowid is None
+
+
+def test_postgres_insert_releases_savepoint_on_success():
+    executed = []
+
+    class MockRawCursor:
+        description = None
+        rowcount = 1
+
+        def execute(self, sql, params=()):
+            executed.append((sql, params))
+
+        def fetchone(self):
+            return (42,)
+
+    wrapper = PostgresCursorWrapper(MockRawCursor())
+    wrapper.execute("INSERT INTO teams (code, name) VALUES (?, ?)", ("T1", "Team 1"))
+
+    assert executed == [
+        ("SAVEPOINT sp_insert", ()),
+        ("INSERT INTO teams (code, name) VALUES (%s, %s) RETURNING id", ("T1", "Team 1")),
+        ("RELEASE SAVEPOINT sp_insert", ()),
+    ]
+    assert wrapper.lastrowid == 42
+
+
+def test_get_db_connection_raises_without_fallback_env(monkeypatch, tmp_path):
+    import sys
+    import types
+
+    fake_psycopg = types.ModuleType("psycopg")
+
+    def fail_connect(_url):
+        raise RuntimeError("postgres unreachable")
+
+    fake_psycopg.connect = fail_connect
+    monkeypatch.setitem(sys.modules, "psycopg", fake_psycopg)
+    monkeypatch.setenv("DATABASE_URL", "postgresql://user:pass@localhost:5432/db")
+    monkeypatch.delenv("SCOUT_ALLOW_SQLITE_FALLBACK", raising=False)
+
+    with pytest.raises(RuntimeError, match="postgres unreachable"):
+        get_db_connection(str(tmp_path / "should_not_use.db"))
+
+
+def test_get_db_connection_allows_sqlite_fallback_when_enabled(monkeypatch, tmp_path):
+    import sqlite3
+    import sys
+    import types
+
+    fake_psycopg = types.ModuleType("psycopg")
+
+    def fail_connect(_url):
+        raise RuntimeError("postgres unreachable")
+
+    fake_psycopg.connect = fail_connect
+    monkeypatch.setitem(sys.modules, "psycopg", fake_psycopg)
+    monkeypatch.setenv("DATABASE_URL", "postgresql://user:pass@localhost:5432/db")
+    monkeypatch.setenv("SCOUT_ALLOW_SQLITE_FALLBACK", "1")
+
+    conn = get_db_connection(str(tmp_path / "fallback.db"))
+    try:
+        assert isinstance(conn, sqlite3.Connection)
+    finally:
+        conn.close()
+
+
+
 
 

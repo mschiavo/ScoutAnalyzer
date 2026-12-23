@@ -166,9 +166,11 @@ class PostgresCursorWrapper:
         is_insert = q.strip().upper().startswith("INSERT INTO") and "RETURNING" not in q.upper() and "DO NOTHING" not in q.upper()
         if is_insert:
             q_returning = q.rstrip('; ') + " RETURNING id"
+            self._cur.execute("SAVEPOINT sp_insert")
             try:
                 self._cur.execute(q_returning, params or ())
                 row = self._cur.fetchone()
+                self._cur.execute("RELEASE SAVEPOINT sp_insert")
                 if row:
                     if isinstance(row, dict) and "id" in row:
                         self.lastrowid = row["id"]
@@ -179,7 +181,8 @@ class PostgresCursorWrapper:
                 return self
             except Exception:
                 # Fallback sull'esecuzione normale in caso di tabelle senza colonna 'id'
-                pass
+                self._cur.execute("ROLLBACK TO SAVEPOINT sp_insert")
+                self._cur.execute("RELEASE SAVEPOINT sp_insert")
 
         self._cur.execute(q, params or ())
         return self
@@ -274,7 +277,10 @@ def get_db_connection(db_path: Optional[str] = None) -> Any:
             raw_conn = psycopg.connect(clean_url)
             return PostgresConnectionWrapper(raw_conn)
         except Exception as e:
-            logger.warning(f"[DB] Errore connessione a PostgreSQL ({e}), fallback su SQLite locale.")
+            if os.environ.get("SCOUT_ALLOW_SQLITE_FALLBACK") == "1":
+                logger.warning(f"[DB] Errore connessione a PostgreSQL ({e}), fallback su SQLite locale.")
+            else:
+                raise
 
     # SQLite Fallback
     path = get_sqlite_path(db_path)

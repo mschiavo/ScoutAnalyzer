@@ -1,4 +1,5 @@
 """Shared DVW choices and on-demand team statistics."""
+import sqlite3
 from collections import Counter, defaultdict
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -97,7 +98,8 @@ def save_choices(team_id: int, payload: Selection, user: User = Depends(get_curr
     _access(team_id, user)
     conn = get_db_connection(); c = conn.cursor()
     try:
-        c.execute('BEGIN IMMEDIATE')
+        if isinstance(conn, sqlite3.Connection):
+            c.execute('BEGIN IMMEDIATE')
         game_rows = _games(c, team_id)
         by_key = {g['key']: g for g in game_rows}
         choices = {v.key: v for v in payload.choices}
