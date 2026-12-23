@@ -22,8 +22,13 @@ def show_menu():
     print("==================================================")
 
 def get_dvw_file_path() -> str:
-    default_path = r"D:/Volley/B1FB/giornata_01/&01_COR-VOL_Vicenza_b1fb_26_s.dvw"
-    user_input = input(f"Inserisci il percorso del file .dvw [Premi Invio per Vicenza G01]: ").strip()
+    default_path = os.environ.get("SCOUT_CLI_DEFAULT_DVW", "").strip().strip('"')
+    prompt = (
+        f"Inserisci il percorso del file .dvw [Premi Invio per {default_path}]: "
+        if default_path
+        else "Inserisci il percorso del file .dvw: "
+    )
+    user_input = input(prompt).strip()
     if not user_input:
         return default_path
     return user_input.strip('"')
