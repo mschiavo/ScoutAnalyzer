@@ -26,12 +26,19 @@ def test_get_matches_api():
     assert isinstance(response.json(), list)
 
 def test_cors_headers():
-    response = client.options("/api/matches", headers={
+    allowed_response = client.options("/api/matches", headers={
+        "Origin": "http://localhost:8000",
+        "Access-Control-Request-Method": "GET"
+    })
+    assert allowed_response.status_code == 200
+    assert allowed_response.headers.get("access-control-allow-origin") == "http://localhost:8000"
+
+    disallowed_response = client.options("/api/matches", headers={
         "Origin": "http://localhost:5173",
         "Access-Control-Request-Method": "GET"
     })
-    assert response.status_code == 200
-    assert response.headers.get("access-control-allow-origin") in ("*", "http://localhost:5173")
+    assert disallowed_response.status_code == 400
+    assert "access-control-allow-origin" not in disallowed_response.headers
 
 def test_match_detail_and_events_api():
     headers = get_admin_headers()
