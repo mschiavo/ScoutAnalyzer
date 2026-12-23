@@ -2,8 +2,6 @@ services:
   scoutanalyzer:
     build: .
     container_name: scoutanalyzer
-    # Preserva la compatibilita con i permessi dei bind-mount su Synology DSM
-    user: "0:0"
     restart: unless-stopped
     ports:
       - "8000:8000"

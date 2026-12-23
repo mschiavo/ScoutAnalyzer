@@ -12,12 +12,7 @@ COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY . .
-RUN mkdir -p /app/data /app/storage \
-    && groupadd --system appuser \
-    && useradd --system --gid appuser --no-create-home --home-dir /app --shell /sbin/nologin appuser \
-    && chown -R appuser:appuser /app
-
-USER appuser
+RUN mkdir -p /app/data /app/storage
 
 EXPOSE 8000
 
