@@ -79,3 +79,9 @@ storage/dvw/*
 
 # Dati locali del deploy Synology
 /data/
+
+# SQLite databases & patch files
+*.db
+*.db-wal
+*.db-shm
+*.patch

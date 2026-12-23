@@ -1,2 +1,3 @@
 scripts/backup_synology.sh text eol=lf
 scripts/reset_synology.sh text eol=lf
+scripts/configure_synology_docker_sudo.sh text eol=lf
